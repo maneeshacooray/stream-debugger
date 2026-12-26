@@ -12,7 +12,7 @@ type StreamVideoViewProps = {
   // custom-built bar — it's the browser's well-tested UI, and it avoids
   // the whole class of bug where a custom DOM control layer competes with
   // react-native-gesture-handler for pointer events (see ZoomableVideo in
-  // app/classic.tsx, which only mounts its GestureDetector while zoom is
+  // the player screens, which only mounts its GestureDetector while zoom is
   // actually active so it can't intercept these controls otherwise).
   nativeControls?: boolean;
   allowsPictureInPicture?: boolean;
@@ -23,7 +23,7 @@ type StreamVideoViewProps = {
 
 // Renders the real <video> element a WebStreamVideoPlayer attaches hls.js
 // to. Kept deliberately close to expo-video's <VideoView> prop surface so
-// the two call sites in app/classic.tsx don't need platform branching.
+// the two call sites in the player screens don't need platform branching.
 /**
  * Performance optimization: StreamVideoView is wrapped in React.memo to prevent
  * unnecessary component re-renders when parent components update during playback

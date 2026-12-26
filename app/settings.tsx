@@ -1,1735 +1,379 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Keyboard,
-  Platform,
-  Pressable,
-  ScrollView,
-  Share,
-  StatusBar,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MAX_MULTI_VIEW_STREAMS, StreamConfig, streamStorage, useStreamConfig } from '../config/streams';
-import { ABOUT } from '../constants/about';
-import { defaultTheme, Theme, useAppTheme } from '../constants/appTheme';
-import { useResponsive } from '../hooks/useResponsive';
+import { StreamVideoView } from '@/components/StreamVideoView';
+import { MAX_MULTI_VIEW_STREAMS, type StreamConfig, useStreamConfig } from '@/config/streams';
+import { ABOUT } from '@/constants/about';
+import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
+import { Text } from '@/features/tracks/Text';
+import { fonts, mono, type Tokens, useTokens } from '@/features/tracks/tokens';
 
-// ============================================================================
-// Theme (matching main screen)
-// ============================================================================
-// Theme imported from constants/appTheme
+// Settings in the Tracks style: one column, plain section headings,
+// hairline rows, text buttons. No cards, badges or floating buttons.
 
-// ============================================================================
-// Stream Editor Modal Component
-// ============================================================================
-interface StreamEditorProps {
-  stream?: StreamConfig;
-  onSave: (name: string, url: string, isLive: boolean, isFavorite: boolean) => void;
-  onCancel: () => void;
-  onDelete?: () => void;
-  theme: Theme;
-  styles: ReturnType<typeof createStyles>;
+function host(url: string) {
+  const m = /^[a-z]+:\/\/([^/]+)/i.exec(url);
+  return m ? m[1] : url;
 }
 
-/**
- * Performance optimization: Child components now accept a 'styles' object as a prop.
- * This avoids redundant 'createStyles' calls and 'useMemo' hook overhead within
- * each child instance, which is especially beneficial for components rendered in lists.
- */
-/**
- * Performance optimization: StreamEditor is wrapped in React.memo to prevent
- * unnecessary re-renders when the parent SettingsScreen updates, unless its props change.
- */
-const StreamEditor = memo(function StreamEditor({ stream, onSave, onCancel, onDelete, theme, styles }: StreamEditorProps) {
-  const { isLargeScreen } = useResponsive();
+function confirm(title: string, message: string, action: string, onYes: () => void) {
+  if (Platform.OS === 'web') {
+    if (window.confirm(`${title}\n\n${message}`)) onYes();
+    return;
+  }
+  Alert.alert(title, message, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: action, style: 'destructive', onPress: onYes },
+  ]);
+}
 
-  const [name, setName] = useState(stream?.name || '');
-  const [url, setUrl] = useState(stream?.url || '');
-  const [isLive, setIsLive] = useState<boolean>(stream?.isLive ?? false);
-  const [isFavorite, setIsFavorite] = useState<boolean>(stream?.isFavorite ?? true);
-  const [showPreview, setShowPreview] = useState(false);
-  const [previewStatus, setPreviewStatus] = useState<'idle' | 'loading' | 'playing' | 'error'>('idle');
+function notify(title: string, message: string) {
+  if (Platform.OS === 'web') {
+    window.alert(`${title}\n\n${message}`);
+  } else {
+    Alert.alert(title, message);
+  }
+}
 
-  // Preview player - only created when showPreview is true and URL is valid
-  const previewPlayer = useVideoPlayer(showPreview && url.trim() ? url.trim() : null);
+export default function Settings() {
+  const tk = useTokens();
+  const insets = useSafeAreaInsets();
+  const cfg = useStreamConfig();
+  const { streams, settings } = cfg;
+  const [editing, setEditing] = useState<StreamConfig | 'new' | null>(null);
+  const [importing, setImporting] = useState(false);
 
-  // Configure preview player properties on initialization
-  useEffect(() => {
-    if (previewPlayer) {
-      previewPlayer.loop = true;
-      previewPlayer.muted = true;
-      previewPlayer.play();
-    }
-  }, [previewPlayer]);
-
-  // Listen to preview player status
-  useEffect(() => {
-    if (!previewPlayer || !showPreview) return;
-
-    let isMounted = true;
-    setPreviewStatus('loading');
-
-    const statusListener = previewPlayer.addListener('statusChange', ({ status, error }) => {
-      if (!isMounted) return;
-      if (status === 'readyToPlay') {
-        setPreviewStatus('playing');
-      } else if (status === 'error' || error) {
-        setPreviewStatus('error');
-      } else if (status === 'loading') {
-        setPreviewStatus('loading');
-      }
-    });
-
-    const playingListener = previewPlayer.addListener('playingChange', ({ isPlaying }) => {
-      if (!isMounted) return;
-      if (isPlaying) {
-        setPreviewStatus('playing');
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      statusListener?.remove();
-      playingListener?.remove();
-      // Wrap in try-catch to handle player already being released
-      try {
-        previewPlayer.pause();
-      } catch {
-        // Player may have already been released
-      }
-    };
-  }, [previewPlayer, showPreview]);
-
-  // Stop preview when URL changes - use a ref to track previous URL
-  const prevUrlRef = React.useRef(url);
-  useEffect(() => {
-    if (prevUrlRef.current !== url && showPreview) {
-      setShowPreview(false);
-      setPreviewStatus('idle');
-    }
-    prevUrlRef.current = url;
-  }, [url, showPreview]);
-
-  const handlePreview = () => {
-    if (!url.trim()) {
-      Alert.alert('Error', 'Please enter a stream URL first');
-      return;
-    }
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      Alert.alert('Error', 'URL must start with http:// or https://');
-      return;
-    }
-    Keyboard.dismiss();
-    setShowPreview(true);
-    setPreviewStatus('loading');
-  };
-
-  const handleSave = () => {
-    if (!name.trim()) {
-      Alert.alert('Error', 'Please enter a stream name');
-      return;
-    }
-    if (!url.trim()) {
-      Alert.alert('Error', 'Please enter a stream URL');
-      return;
-    }
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      Alert.alert('Error', 'URL must start with http:// or https://');
-      return;
-    }
-    Keyboard.dismiss();
-    setShowPreview(false);
-    onSave(name.trim(), url.trim(), isLive, isFavorite);
-  };
-
-  const handleDelete = () => {
-    Alert.alert(
-      'Delete Stream',
-      `Are you sure you want to delete "${stream?.name}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: onDelete },
-      ]
+  if (editing) {
+    return (
+      <Screen tk={tk} insets={insets} title={editing === 'new' ? 'Add stream' : 'Edit stream'} onBack={() => setEditing(null)}>
+        <StreamEditor
+          tk={tk}
+          stream={editing === 'new' ? undefined : editing}
+          onCancel={() => setEditing(null)}
+          onSave={async (name, url, isLive, isFavorite) => {
+            if (editing === 'new') await cfg.addStream(name, url, isLive, isFavorite);
+            else await cfg.updateStream(editing.id, { name, url, isLive, isFavorite });
+            setEditing(null);
+          }}
+          onDelete={
+            editing === 'new'
+              ? undefined
+              : () =>
+                  confirm('Delete stream', `Delete “${editing.name}”?`, 'Delete', async () => {
+                    await cfg.deleteStream(editing.id);
+                    setEditing(null);
+                  })
+          }
+        />
+      </Screen>
     );
+  }
+
+  const mvIds = settings.multiViewStreamIds ?? [];
+  const mvLimit = settings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS;
+  const toggleMv = (id: string) => {
+    if (mvIds.includes(id)) cfg.setMultiViewStreams(mvIds.filter((x) => x !== id));
+    else if (mvIds.length >= mvLimit) notify('Multi-view is full', `You can pick up to ${mvLimit} streams.`);
+    else cfg.setMultiViewStreams([...mvIds, id]);
   };
 
-  const handleCancel = () => {
-    setShowPreview(false);
-    onCancel();
-  };
-
   return (
-    <ScrollView style={styles.editorContainer} contentContainerStyle={[styles.editorScrollContent, isLargeScreen && { maxWidth: 800, alignSelf: 'center', width: '100%' }]}>
-      <View style={styles.editorHeader}>
-        <Text style={styles.editorTitle}>
-          {stream ? 'Edit Stream' : 'Add Stream'}
-        </Text>
-        <Pressable onPress={handleCancel} style={styles.editorCloseBtn}>
-          <Ionicons name="close" size={24} color={theme.text.secondary} />
-        </Pressable>
-      </View>
-
-      <View style={styles.editorField}>
-        <Text style={styles.editorLabel}>Name / Alias</Text>
-        <TextInput
-          style={styles.editorInput}
-          value={name}
-          onChangeText={setName}
-          placeholder="My Stream"
-          placeholderTextColor={theme.text.muted}
-          autoCapitalize="words"
-        />
-      </View>
-
-      <View style={styles.editorField}>
-        <Text style={styles.editorLabel}>Stream URL</Text>
-        <TextInput
-          style={[styles.editorInput, styles.editorInputUrl]}
-          value={url}
-          onChangeText={setUrl}
-          placeholder="https://example.com/stream.m3u8"
-          placeholderTextColor={defaultTheme.text.muted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          multiline
-        />
-      </View>
-
-      {/* Preview Section */}
-      <View style={styles.previewSection}>
-        <View style={styles.previewHeader}>
-          <Text style={styles.previewLabel}>Preview</Text>
-          {!showPreview && (
-            <Pressable style={styles.previewBtn} onPress={handlePreview}>
-              <Ionicons name="play" size={14} color={theme.accent.primary} />
-              <Text style={styles.previewBtnText}>Test URL</Text>
-            </Pressable>
-          )}
-        </View>
-
-        {showPreview && (
-          <View style={styles.previewContainer}>
-            <View style={styles.previewPlayer}>
-              {previewPlayer && (
-                <VideoView
-                  style={styles.previewVideo}
-                  player={previewPlayer}
-                  contentFit="contain"
-                />
-              )}
-              {previewStatus === 'loading' && (
-                <View style={styles.previewOverlay}>
-                  <ActivityIndicator size="large" color={theme.accent.primary} />
-                  <Text style={styles.previewStatusText}>Loading...</Text>
-                </View>
-              )}
-              {previewStatus === 'error' && (
-                <View style={styles.previewOverlay}>
-                  <Ionicons name="alert-circle" size={32} color={theme.accent.error} />
-                  <Text style={[styles.previewStatusText, { color: theme.accent.error }]}>
-                    Failed to load stream
-                  </Text>
-                </View>
-              )}
-            </View>
-            <View style={styles.previewStatusBar}>
-              <View style={[
-                styles.previewStatusDot,
-                {
-                  backgroundColor: previewStatus === 'playing' ? theme.accent.success :
-                    previewStatus === 'error' ? theme.accent.error :
-                      theme.accent.warning
-                }
-              ]} />
-              <Text style={styles.previewStatusLabel}>
-                {previewStatus === 'playing' ? 'Stream OK' :
-                  previewStatus === 'error' ? 'Stream Failed' :
-                    'Testing...'}
-              </Text>
-            </View>
-          </View>
-        )}
-      </View>
-
-      <View style={styles.editorRow}>
-        <View style={styles.editorToggle}>
-          <Text style={styles.editorToggleLabel}>Live Stream</Text>
-          <Switch
-            value={isLive}
-            onValueChange={setIsLive}
-            trackColor={{ false: theme.bg.tertiary, true: theme.accent.error + '60' }}
-            thumbColor={isLive ? theme.accent.error : theme.text.muted}
-          />
-        </View>
-
-        <View style={styles.editorToggle}>
-          <Text style={styles.editorToggleLabel}>Quick Access</Text>
-          <Switch
-            value={isFavorite}
-            onValueChange={setIsFavorite}
-            trackColor={{ false: theme.bg.tertiary, true: theme.accent.primary + '60' }}
-            thumbColor={isFavorite ? theme.accent.primary : theme.text.muted}
-          />
-        </View>
-      </View>
-
-      <View style={styles.editorActions}>
-        {stream && onDelete && (
-          <Pressable style={styles.editorDeleteBtn} onPress={handleDelete}>
-            <Ionicons name="trash-outline" size={18} color={theme.accent.error} />
-            <Text style={styles.editorDeleteText}>Delete</Text>
-          </Pressable>
-        )}
-        <View style={styles.editorActionsSpacer} />
-        <Pressable style={styles.editorCancelBtn} onPress={handleCancel}>
-          <Text style={styles.editorCancelText}>Cancel</Text>
-        </Pressable>
-        <Pressable style={styles.editorSaveBtn} onPress={handleSave}>
-          <Text style={styles.editorSaveText}>Save</Text>
-        </Pressable>
-      </View>
-    </ScrollView>
-  );
-});
-
-// ============================================================================
-// Stream List Item Component
-// ============================================================================
-interface StreamItemProps {
-  stream: StreamConfig;
-  isDefault: boolean;
-  /**
-   * Performance optimization: Callbacks now accept the underlying data object (stream)
-   * to allow parent components to pass stable references, preventing React.memo
-   * from breaking when components are rendered in a loop.
-   */
-  onPress: (stream: StreamConfig) => void;
-  onSetDefault: (id: string) => void;
-  onToggleFavorite: (id: string) => void;
-  theme: Theme;
-  styles: ReturnType<typeof createStyles>;
-}
-
-/**
- * Performance optimization: MultiViewSelectionItem is extracted into its own
- * memoized component to allow parent SettingsScreen to pass stable callback
- * references, preventing redundant re-renders of the selection list.
- */
-interface MultiViewSelectionItemProps {
-  stream: StreamConfig;
-  isSelected: boolean;
-  selectionIndex: number;
-  onToggle: (id: string) => void;
-  theme: Theme;
-  styles: ReturnType<typeof createStyles>;
-}
-
-const MultiViewSelectionItem = memo(function MultiViewSelectionItem({
-  stream,
-  isSelected,
-  selectionIndex,
-  onToggle,
-  theme,
-  styles
-}: MultiViewSelectionItemProps) {
-  const handlePress = useCallback(() => {
-    onToggle(stream.id);
-  }, [onToggle, stream.id]);
-
-  return (
-    <Pressable
-      style={[styles.multiViewItem, isSelected && styles.multiViewItemSelected]}
-      onPress={handlePress}
-    >
-      <View style={styles.multiViewItemLeft}>
-        {isSelected ? (
-          <View style={styles.multiViewIndex}>
-            <Text style={styles.multiViewIndexText}>{selectionIndex + 1}</Text>
-          </View>
-        ) : (
-          <View style={styles.multiViewCheckbox}>
-            <Ionicons name="add" size={14} color={theme.text.muted} />
-          </View>
-        )}
-        <Text
-          style={[
-            styles.multiViewItemName,
-            isSelected && styles.multiViewItemNameSelected,
-          ]}
-          numberOfLines={1}
-        >
-          {stream.name}
-        </Text>
-        {stream.isLive && (
-          <View style={styles.multiViewLiveBadge}>
-            <Text style={styles.multiViewLiveText}>LIVE</Text>
-          </View>
-        )}
-      </View>
-    </Pressable>
-  );
-});
-
-const StreamItem = memo(function StreamItem({ stream, isDefault, onPress, onSetDefault, onToggleFavorite, theme, styles }: StreamItemProps) {
-  const handlePress = useCallback(() => {
-    onPress(stream);
-  }, [onPress, stream]);
-
-  const handleSetDefault = useCallback(() => {
-    onSetDefault(stream.id);
-  }, [onSetDefault, stream.id]);
-
-  const handleToggleFavorite = useCallback(() => {
-    onToggleFavorite(stream.id);
-  }, [onToggleFavorite, stream.id]);
-
-  return (
-    <Pressable style={styles.streamItem} onPress={handlePress}>
-      <View style={styles.streamItemLeft}>
-        <View style={styles.streamItemHeader}>
-          <Text style={styles.streamItemName} numberOfLines={1}>
-            {stream.name}
-          </Text>
-          {stream.isLive && (
-            <View style={styles.liveBadge}>
-              <View style={styles.liveDot} />
-              <Text style={styles.liveText}>LIVE</Text>
-            </View>
-          )}
-          {isDefault && (
-            <View style={styles.defaultBadge}>
-              <Text style={styles.defaultText}>DEFAULT</Text>
-            </View>
-          )}
-        </View>
-        <Text style={styles.streamItemUrl} numberOfLines={1}>
-          {stream.url}
-        </Text>
-      </View>
-      <View style={styles.streamItemActions}>
-        <Pressable
-          style={styles.streamItemAction}
-          onPress={handleToggleFavorite}
-          hitSlop={8}
-        >
-          <Ionicons
-            name={stream.isFavorite ? 'star' : 'star-outline'}
-            size={20}
-            color={stream.isFavorite ? theme.accent.warning : theme.text.muted}
-          />
-        </Pressable>
-        <Pressable
-          style={styles.streamItemAction}
-          onPress={handleSetDefault}
-          hitSlop={8}
-        >
-          <Ionicons
-            name={isDefault ? 'checkmark-circle' : 'checkmark-circle-outline'}
-            size={20}
-            color={isDefault ? theme.accent.success : theme.text.muted}
-          />
-        </Pressable>
-        <Ionicons name="chevron-forward" size={20} color={theme.text.muted} />
-      </View>
-    </Pressable>
-  );
-});
-
-// ============================================================================
-// Import Modal Component
-// ============================================================================
-interface ImportModalProps {
-  visible: boolean;
-  onImport: (json: string) => Promise<void>;
-  onCancel: () => void;
-  theme: Theme;
-  styles: ReturnType<typeof createStyles>;
-}
-
-/**
- * Performance optimization: ImportModal is wrapped in React.memo to prevent
- * unnecessary re-renders during state updates in the parent SettingsScreen.
- */
-const ImportModal = memo(function ImportModal({ visible, onImport, onCancel, theme, styles }: ImportModalProps) {
-  const [jsonText, setJsonText] = useState('');
-  const [isImporting, setIsImporting] = useState(false);
-
-  useEffect(() => {
-    if (visible) {
-      setJsonText('');
-      setIsImporting(false);
-    }
-  }, [visible]);
-
-  const handleImport = async () => {
-    if (!jsonText.trim()) return;
-
-    setIsImporting(true);
-    try {
-      await onImport(jsonText);
-      onCancel();
-    } catch {
-      // Error handling is done in parent
-    } finally {
-      setIsImporting(false);
-    }
-  };
-
-  if (!visible) return null;
-
-  return (
-    <View style={styles.modalOverlay}>
-      <View style={styles.modalContent}>
-        <Text style={styles.modalTitle}>Import Streams</Text>
-        <Text style={styles.modalSubtitle}>
-          Paste the JSON data exported from another device.
-        </Text>
-
-        <TextInput
-          style={styles.modalInput}
-          value={jsonText}
-          onChangeText={setJsonText}
-          placeholder='{"streams": [...], "settings": {...}}'
-          placeholderTextColor={theme.text.muted}
-          multiline
-          numberOfLines={6}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-
-        <View style={styles.modalActions}>
-          <Pressable style={styles.modalCancelBtn} onPress={onCancel}>
-            <Text style={styles.modalCancelText}>Cancel</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.modalImportBtn, (!jsonText.trim() || isImporting) && styles.modalBtnDisabled]}
-            onPress={handleImport}
-            disabled={!jsonText.trim() || isImporting}
-          >
-            {isImporting ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <Text style={styles.modalImportText}>Import</Text>
-            )}
-          </Pressable>
-        </View>
-      </View>
-    </View>
-  );
-});
-
-// ============================================================================
-// Theme Selector Component
-// ============================================================================
-interface ThemeSelectorProps {
-  currentMode: 'system' | 'light' | 'dark';
-  onSelectCallback: (mode: 'system' | 'light' | 'dark') => void;
-  theme: Theme;
-  styles: ReturnType<typeof createStyles>;
-}
-
-/**
- * Performance optimization: THEME_OPTIONS is moved outside the component to
- * prevent redundant array allocations on every render cycle.
- */
-const THEME_OPTIONS: { label: string; value: 'system' | 'light' | 'dark'; icon: keyof typeof Ionicons.glyphMap }[] = [
-  { label: 'System', value: 'system', icon: 'settings-outline' },
-  { label: 'Light', value: 'light', icon: 'sunny-outline' },
-  { label: 'Dark', value: 'dark', icon: 'moon-outline' },
-];
-
-/**
- * Performance optimization: ThemeSelector is wrapped in React.memo to ensure
- * it only re-renders when the theme mode or current theme object actually changes.
- */
-const ThemeSelector = memo(function ThemeSelector({ currentMode, onSelectCallback, theme, styles }: ThemeSelectorProps) {
-  return (
-    <View style={styles.themeSelectorContainer}>
-      <View style={styles.sectionHeader}>
-        <Ionicons name="color-palette-outline" size={18} color={theme.accent.primary} />
-        <Text style={styles.sectionTitle}>Appearance</Text>
-      </View>
-      <View style={styles.themeOptionsRow}>
-        {THEME_OPTIONS.map((option) => {
-          const isSelected = currentMode === option.value;
+    <Screen tk={tk} insets={insets} title="Settings" onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
+      <Section tk={tk} title="Streams" count={streams.length} action={{ label: 'Add stream', onPress: () => setEditing('new') }}>
+        {streams.length === 0 && <Muted tk={tk}>No streams yet.</Muted>}
+        {streams.map((s) => {
+          const isDefault = settings.defaultStreamId === s.id;
           return (
-            <Pressable
-              key={option.value}
-              style={[
-                styles.themeOptionBtn,
-                isSelected && { backgroundColor: theme.accent.primary },
-              ]}
-              onPress={() => onSelectCallback(option.value)}
-            >
-              <Ionicons
-                name={option.icon}
-                size={20}
-                color={isSelected ? '#fff' : theme.text.secondary}
-              />
-              <Text
-                style={[
-                  styles.themeOptionLabel,
-                  isSelected && { color: '#fff', fontWeight: 'bold' },
-                ]}
-              >
-                {option.label}
-              </Text>
-            </Pressable>
+            <Row key={s.id} tk={tk} onPress={() => setEditing(s)} label={`Edit ${s.name}`}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: tk.text, fontSize: 14 }} numberOfLines={1}>{s.name}</Text>
+                <Text style={{ color: tk.text3, fontSize: 11, fontFamily: mono }} numberOfLines={1}>
+                  {[host(s.url), s.isLive ? 'live' : 'vod', isDefault ? 'default' : null].filter(Boolean).join(' · ')}
+                </Text>
+              </View>
+              {!isDefault && <TextBtn tk={tk} label="Make default" onPress={() => cfg.setDefaultStream(s.id)} />}
+              <Pressable onPress={() => cfg.toggleFavorite(s.id)} accessibilityRole="checkbox" accessibilityState={{ checked: s.isFavorite }} accessibilityLabel="Quick access" hitSlop={8} style={styles.icon}>
+                <Ionicons name={s.isFavorite ? 'star' : 'star-outline'} size={16} color={s.isFavorite ? tk.text : tk.text3} />
+              </Pressable>
+            </Row>
           );
         })}
-      </View>
-    </View>
-  );
-});
+      </Section>
 
-// ============================================================================
-// Tab Types and Configuration
-// ============================================================================
-type TabId = 'streams' | 'multiview' | 'appearance' | 'more';
-
-interface TabItem {
-  id: TabId;
-  label: string;
-  icon: keyof typeof Ionicons.glyphMap;
-}
-
-const TABS: TabItem[] = [
-  { id: 'streams', label: 'Streams', icon: 'play-circle-outline' },
-  { id: 'multiview', label: 'Multi-View', icon: 'grid-outline' },
-  { id: 'appearance', label: 'Appearance', icon: 'color-palette-outline' },
-  { id: 'more', label: 'More', icon: 'ellipsis-horizontal-outline' },
-];
-
-// ============================================================================
-// Tab Bar Component
-// ============================================================================
-interface TabBarProps {
-  activeTab: TabId;
-  onTabChange: (tab: TabId) => void;
-  theme: Theme;
-  bottomInset: number;
-  styles: ReturnType<typeof createStyles>;
-}
-
-const TabBar = memo(function TabBar({ activeTab, onTabChange, theme, bottomInset, styles }: TabBarProps) {
-
-  return (
-    <View style={[styles.tabBar, { paddingBottom: bottomInset }]}>
-      {TABS.map((tab) => {
-        const isActive = activeTab === tab.id;
-        return (
-          <Pressable
-            key={tab.id}
-            style={[styles.tab, isActive && styles.tabActive]}
-            onPress={() => onTabChange(tab.id)}
-          >
-            <Ionicons
-              name={tab.icon}
-              size={22}
-              color={isActive ? theme.accent.primary : theme.text.muted}
-            />
-            <Text style={[styles.tabLabel, isActive && styles.tabLabelActive]}>
-              {tab.label}
-            </Text>
-            {isActive && <View style={styles.tabIndicator} />}
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-});
-
-// ============================================================================
-// Settings Screen
-// ============================================================================
-export default function SettingsScreen() {
-  const insets = useSafeAreaInsets();
-  const { isLargeScreen } = useResponsive();
-
-  const {
-    isLoading,
-    streams,
-    settings,
-    addStream,
-    updateStream,
-    deleteStream,
-    toggleFavorite,
-    setDefaultStream,
-    setMultiViewStreams,
-    setMaxMultiViewStreams,
-    exportData,
-    importData,
-    clearAllData,
-    setThemeMode,
-  } = useStreamConfig();
-
-  const theme = useAppTheme(settings.themeMode);
-  const styles = useMemo(() => createStyles(theme), [theme]);
-
-  const [activeTab, setActiveTab] = useState<TabId>('streams');
-  const [editingStream, setEditingStream] = useState<StreamConfig | null>(null);
-  const [isAddingNew, setIsAddingNew] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
-
-  // Handlers for StreamItem components
-  const handleEditStream = useCallback((stream: StreamConfig) => {
-    setEditingStream(stream);
-  }, []);
-
-  const handleSetDefault = useCallback((id: string) => {
-    setDefaultStream(id);
-  }, [setDefaultStream]);
-
-  const handleToggleFavorite = useCallback((id: string) => {
-    toggleFavorite(id);
-  }, [toggleFavorite]);
-
-  // Memoized callbacks to avoid inline arrow functions in render
-  const handleCancelEdit = useCallback(() => {
-    setEditingStream(null);
-    setIsAddingNew(false);
-  }, []);
-
-  const handleCloseImport = useCallback(() => {
-    setShowImportModal(false);
-  }, []);
-
-  // Toggle stream in multi-view selection
-  // Performance optimization: Using streamStorage.getSettings() directly inside the callback
-  // makes the callback fully stable (empty dependency array except for setMultiViewStreams).
-  // This prevents breaking React.memo on downstream MultiViewSelectionItem child components
-  // during selection changes, which avoids unnecessary re-renders of all selection items.
-  const toggleMultiViewStream = useCallback((streamId: string) => {
-    const currentSettings = streamStorage.getSettings();
-    const currentIds = currentSettings.multiViewStreamIds || [];
-    const isSelected = currentIds.includes(streamId);
-
-    if (isSelected) {
-      // Remove from multi-view
-      setMultiViewStreams(currentIds.filter(id => id !== streamId));
-    } else {
-      // Add to multi-view (max streams)
-      const limit = currentSettings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS;
-      if (currentIds.length >= limit) {
-        Alert.alert('Limit Reached', `You can select up to ${limit} streams for multi-view mode.`);
-        return;
-      }
-      setMultiViewStreams([...currentIds, streamId]);
-    }
-  }, [setMultiViewStreams]);
-
-  // Performance optimization: Memoize the rendered stream list items to prevent
-  // recreating JSX elements on unrelated state updates (like typing, modal display, etc.)
-  const renderedStreamItems = useMemo(() => {
-    return streams.map(stream => (
-      <StreamItem
-        key={stream.id}
-        stream={stream}
-        isDefault={settings.defaultStreamId === stream.id}
-        onPress={handleEditStream}
-        onSetDefault={handleSetDefault}
-        onToggleFavorite={handleToggleFavorite}
-        theme={theme}
-        styles={styles}
-      />
-    ));
-  }, [streams, settings.defaultStreamId, handleEditStream, handleSetDefault, handleToggleFavorite, theme, styles]);
-
-  // Performance optimization: Memoize the rendered multi-view selection items to
-  // avoid redundant list allocations and mapping operations during tab switching or limits adjustment.
-  // Pre-calculate a Map of selected multi-view IDs to their index to replace O(N * M) array
-  // .includes() and .indexOf() searches with O(1) Map lookups.
-  const renderedMultiViewItems = useMemo(() => {
-    const multiViewStreamIds = settings.multiViewStreamIds || [];
-    const selectionMap = new Map<string, number>();
-    for (let i = 0; i < multiViewStreamIds.length; i++) {
-      selectionMap.set(multiViewStreamIds[i], i);
-    }
-
-    return streams.map((stream) => {
-      const selectionIndex = selectionMap.get(stream.id) ?? -1;
-      const isSelected = selectionIndex !== -1;
-
-      return (
-        <MultiViewSelectionItem
-          key={stream.id}
-          stream={stream}
-          isSelected={isSelected}
-          selectionIndex={selectionIndex}
-          onToggle={toggleMultiViewStream}
-          theme={theme}
-          styles={styles}
-        />
-      );
-    });
-  }, [streams, settings.multiViewStreamIds, toggleMultiViewStream, theme, styles]);
-
-  // Performance optimization: Using streamStorage.getSettings() directly inside the callback
-  // makes the callback fully stable, avoiding recreation when maxMultiViewStreams changes.
-  const handleIncrementLimit = useCallback(() => {
-    const currentSettings = streamStorage.getSettings();
-    const current = currentSettings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS;
-    if (current < 16) setMaxMultiViewStreams(current + 1);
-  }, [setMaxMultiViewStreams]);
-
-  const handleDecrementLimit = useCallback(() => {
-    const currentSettings = streamStorage.getSettings();
-    const current = currentSettings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS;
-    if (current > 1) setMaxMultiViewStreams(current - 1);
-  }, [setMaxMultiViewStreams]);
-
-  const handleSaveStream = useCallback(
-    async (name: string, url: string, isLive: boolean, isFavorite: boolean) => {
-      if (editingStream) {
-        await updateStream(editingStream.id, { name, url, isLive, isFavorite });
-      } else {
-        await addStream(name, url, isLive, isFavorite);
-      }
-      setEditingStream(null);
-      setIsAddingNew(false);
-    },
-    [editingStream, updateStream, addStream]
-  );
-
-  const handleDeleteStream = useCallback(async () => {
-    if (editingStream) {
-      await deleteStream(editingStream.id);
-      setEditingStream(null);
-    }
-  }, [editingStream, deleteStream]);
-
-  const handleExport = useCallback(async () => {
-    try {
-      const data = await exportData();
-      await Share.share({
-        message: data,
-        title: 'Stream Debugger - Export',
-      });
-    } catch {
-      Alert.alert('Error', 'Failed to export data');
-    }
-  }, [exportData]);
-
-  const handleImport = useCallback(async (jsonText: string) => {
-    const result = await importData(jsonText);
-    if (result.success) {
-      Alert.alert('Success', 'Data imported successfully');
-    } else {
-      Alert.alert('Error', result.error || 'Failed to import data');
-      throw new Error(result.error); // Re-throw to keep modal open if needed, or handle differently
-    }
-  }, [importData]);
-
-  const handleClearAll = useCallback(() => {
-    Alert.alert(
-      'Clear All Data',
-      'This will delete all your streams and settings. This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear All',
-          style: 'destructive',
-          onPress: clearAllData,
-        },
-      ]
-    );
-  }, [clearAllData]);
-
-  if (isLoading) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StatusBar barStyle="light-content" backgroundColor={theme.bg.primary} />
-        <View style={styles.loadingContainer}>
-          <Text style={styles.loadingText}>Loading...</Text>
+      <Section tk={tk} title="Multi-view" count={`${mvIds.length} of ${mvLimit}`}>
+        <View style={[styles.row, { borderBottomColor: tk.lineSoft }]}>
+          <Text style={{ color: tk.text2, fontSize: 13, flex: 1 }}>Most streams at once</Text>
+          <TextBtn tk={tk} label="−" onPress={() => mvLimit > 1 && cfg.setMaxMultiViewStreams(mvLimit - 1)} />
+          <Text style={{ color: tk.text, fontFamily: mono, fontSize: 13, width: 24, textAlign: 'center' }}>{mvLimit}</Text>
+          <TextBtn tk={tk} label="+" onPress={() => mvLimit < 16 && cfg.setMaxMultiViewStreams(mvLimit + 1)} />
         </View>
-      </View>
-    );
-  }
+        {streams.map((s) => {
+          const i = mvIds.indexOf(s.id);
+          return (
+            <Row key={s.id} tk={tk} onPress={() => toggleMv(s.id)} label={`${i >= 0 ? 'Remove' : 'Add'} ${s.name} ${i >= 0 ? 'from' : 'to'} multi-view`} role="checkbox" checked={i >= 0}>
+              <Text style={{ fontFamily: mono, fontSize: 12, color: i >= 0 ? tk.text : tk.text3, width: 22 }}>{i >= 0 ? String(i + 1) : '–'}</Text>
+              <Text style={{ color: i >= 0 ? tk.text : tk.text2, fontSize: 14, flex: 1 }} numberOfLines={1}>{s.name}</Text>
+            </Row>
+          );
+        })}
+      </Section>
 
-  // Show editor overlay
-  if (editingStream || isAddingNew) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StatusBar barStyle="light-content" backgroundColor={theme.bg.primary} />
-        <StreamEditor
-          stream={editingStream || undefined}
-          onSave={handleSaveStream}
-          onCancel={handleCancelEdit}
-          onDelete={editingStream ? handleDeleteStream : undefined}
-          theme={theme}
-          styles={styles}
-        />
-      </View>
-    );
-  }
+      <Section tk={tk} title="Appearance">
+        <View style={[styles.row, { borderBottomColor: tk.lineSoft, gap: 18 }]}>
+          {(['system', 'light', 'dark'] as const).map((m) => {
+            const on = (settings.themeMode ?? 'system') === m;
+            return (
+              <Pressable key={m} onPress={() => cfg.setThemeMode(m)} accessibilityRole="radio" accessibilityState={{ selected: on }} hitSlop={8}>
+                <Text style={[{ fontSize: 14, color: on ? tk.text : tk.text2 }, on && { textDecorationLine: 'underline' }]}>{m[0].toUpperCase() + m.slice(1)}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Section>
 
+      <Section tk={tk} title="Data">
+        <Row tk={tk} label="Export streams and settings" onPress={async () => {
+          try {
+            const data = await cfg.exportData();
+            await Share.share({ message: data, title: 'Stream Debugger export' });
+          } catch {
+            notify('Export failed', 'The data could not be exported.');
+          }
+        }}>
+          <Text style={{ color: tk.text, fontSize: 14 }}>Export streams and settings</Text>
+        </Row>
+        {importing ? (
+          <ImportBox tk={tk} onCancel={() => setImporting(false)} onImport={async (json) => {
+            const r = await cfg.importData(json);
+            if (r.success) {
+              setImporting(false);
+              notify('Imported', 'Streams and settings were imported.');
+            } else notify('Import failed', r.error ?? 'The data could not be imported.');
+          }} />
+        ) : (
+          <Row tk={tk} label="Import from JSON" onPress={() => setImporting(true)}>
+            <Text style={{ color: tk.text, fontSize: 14 }}>Import from JSON</Text>
+          </Row>
+        )}
+        <Row tk={tk} label="Clear all data" onPress={() => confirm('Clear all data', 'This deletes every stream and setting. It cannot be undone.', 'Clear all', cfg.clearAllData)}>
+          <Text style={{ color: tk.bad, fontSize: 14 }}>Clear all data</Text>
+        </Row>
+      </Section>
+
+      <Section tk={tk} title="About">
+        <View style={{ paddingVertical: 8, gap: 2 }}>
+          <Text style={{ color: tk.text, fontSize: 14 }}>
+            {Constants.expoConfig?.name ?? ABOUT.appName} <Text style={{ color: tk.text3, fontFamily: mono, fontSize: 12 }}>{Constants.expoConfig?.version ?? ABOUT.version}</Text>
+          </Text>
+          <Text style={{ color: tk.text2, fontSize: 13 }}>{ABOUT.developer}</Text>
+          <Text style={{ color: tk.text3, fontSize: 13 }}>{ABOUT.description}</Text>
+        </View>
+      </Section>
+    </Screen>
+  );
+}
+
+function Screen({ tk, insets, title, onBack, children }: { tk: Tokens; insets: { top: number; bottom: number }; title: string; onBack: () => void; children: React.ReactNode }) {
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
-      <StatusBar barStyle="light-content" backgroundColor={theme.bg.primary} />
-
-      <ImportModal
-        visible={showImportModal}
-        onImport={handleImport}
-        onCancel={handleCloseImport}
-        theme={theme}
-        styles={styles}
-      />
-
-      {/* Header */}
-      <View style={styles.header}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={theme.text.primary} />
+    <View style={{ flex: 1, backgroundColor: tk.bg, paddingTop: insets.top }}>
+      <StatusBar barStyle={tk.isDark ? 'light-content' : 'dark-content'} />
+      <View style={[styles.toolbar, { borderBottomColor: tk.line }]}>
+        <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back" style={styles.icon} hitSlop={6}>
+          <Ionicons name="chevron-back" size={18} color={tk.text2} />
         </Pressable>
-        <Text style={styles.headerTitle}>Settings</Text>
-        <View style={styles.addBtn} />
+        <Text style={{ color: tk.text, fontWeight: '500', fontSize: 13 }}>{title}</Text>
       </View>
-
-      <ScrollView style={styles.content} contentContainerStyle={[styles.contentContainer, isLargeScreen && { maxWidth: 800, alignSelf: 'center', width: '100%' }]}>
-        {/* STREAMS TAB */}
-        {activeTab === 'streams' && (
-          <>
-            {/* Streams Section */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Ionicons name="play-circle-outline" size={18} color={theme.accent.primary} />
-                <Text style={styles.sectionTitle}>Streams</Text>
-                <Text style={styles.sectionCount}>{streams.length}</Text>
-              </View>
-
-              {streams.length === 0 ? (
-                <View style={styles.emptyState}>
-                  <Ionicons name="albums-outline" size={48} color={theme.text.muted} />
-                  <Text style={styles.emptyText}>No streams configured</Text>
-                  <Text style={styles.emptySubtext}>
-                    Tap + to add your first stream
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.streamList}>
-                  {renderedStreamItems}
-                </View>
-              )}
-            </View>
-
-            {/* Quick Access Info */}
-            <View style={styles.infoBox}>
-              <Ionicons name="information-circle-outline" size={18} color={theme.accent.primary} />
-              <Text style={styles.infoText}>
-                Streams marked with a star appear in the quick access bar on the main screen.
-                The checkmark indicates the default stream that loads on startup.
-              </Text>
-            </View>
-          </>
-        )}
-
-        {/* MULTI-VIEW TAB */}
-        {activeTab === 'multiview' && streams.length > 0 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Ionicons name="grid-outline" size={18} color={theme.accent.primary} />
-              <Text style={styles.sectionTitle}>Multi-View Streams</Text>
-              <Text style={styles.sectionCount}>
-                {settings.multiViewStreamIds?.length || 0}/{settings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS}
-              </Text>
-            </View>
-
-            <View style={styles.limitControl}>
-              <Text style={styles.limitLabel}>Max Streams Allowed</Text>
-              <View style={styles.limitStepper}>
-                <Pressable
-                  style={[styles.stepperBtn, (settings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS) <= 1 && styles.stepperBtnDisabled]}
-                  onPress={handleDecrementLimit}
-                  disabled={(settings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS) <= 1}
-                >
-                  <Ionicons name="remove" size={20} color={theme.text.primary} />
-                </Pressable>
-                <Text style={styles.limitValue}>{settings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS}</Text>
-                <Pressable
-                  style={[styles.stepperBtn, (settings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS) >= 16 && styles.stepperBtnDisabled]}
-                  onPress={handleIncrementLimit}
-                  disabled={(settings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS) >= 16}
-                >
-                  <Ionicons name="add" size={20} color={theme.text.primary} />
-                </Pressable>
-              </View>
-            </View>
-
-            <Text style={styles.multiViewDescription}>
-              Select up to {settings.maxMultiViewStreams || MAX_MULTI_VIEW_STREAMS} streams to display simultaneously in multi-view mode.
-            </Text>
-
-            <View style={styles.multiViewList}>
-              {renderedMultiViewItems}
-            </View>
-          </View>
-        )}
-
-        {activeTab === 'multiview' && streams.length === 0 && (
-          <View style={styles.emptyState}>
-            <Ionicons name="grid-outline" size={48} color={theme.text.muted} />
-            <Text style={styles.emptyText}>No streams available</Text>
-            <Text style={styles.emptySubtext}>
-              Add streams first to configure multi-view
-            </Text>
-          </View>
-        )}
-
-        {/* APPEARANCE TAB */}
-        {activeTab === 'appearance' && (
-          <View style={styles.section}>
-            <ThemeSelector
-              currentMode={settings.themeMode || 'system'}
-              onSelectCallback={setThemeMode}
-              theme={theme}
-              styles={styles}
-            />
-          </View>
-        )}
-
-        {/* MORE TAB */}
-        {activeTab === 'more' && (
-          <>
-            {/* Data Management Section */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Ionicons name="folder-outline" size={18} color={theme.accent.primary} />
-                <Text style={styles.sectionTitle}>Data Management</Text>
-              </View>
-
-              <View style={styles.actionList}>
-                <Pressable style={styles.actionItem} onPress={handleExport}>
-                  <Ionicons name="share-outline" size={20} color={theme.text.secondary} />
-                  <Text style={styles.actionText}>Export Streams</Text>
-                  <Ionicons name="chevron-forward" size={18} color={theme.text.muted} />
-                </Pressable>
-
-                <Pressable style={styles.actionItem} onPress={() => setShowImportModal(true)}>
-                  <Ionicons name="download-outline" size={20} color={theme.text.secondary} />
-                  <Text style={styles.actionText}>Import Streams</Text>
-                  <Ionicons name="chevron-forward" size={18} color={theme.text.muted} />
-                </Pressable>
-
-                <Pressable style={styles.actionItem} onPress={handleClearAll}>
-                  <Ionicons name="trash-outline" size={20} color={theme.accent.error} />
-                  <Text style={[styles.actionText, { color: theme.accent.error }]}>
-                    Clear All Data
-                  </Text>
-                  <Ionicons name="chevron-forward" size={18} color={theme.text.muted} />
-                </Pressable>
-              </View>
-            </View>
-
-            {/* About / Developer Section */}
-            <View style={styles.section}>
-              <View style={styles.sectionHeader}>
-                <Ionicons name="person-outline" size={18} color={theme.accent.primary} />
-                <Text style={styles.sectionTitle}>About</Text>
-              </View>
-              <View style={styles.aboutBox}>
-                <Text style={styles.aboutAppName}>
-                  {Constants.expoConfig?.name ?? ABOUT.appName}
-                </Text>
-                <Text style={styles.aboutVersion}>
-                  Version {Constants.expoConfig?.version ?? ABOUT.version}
-                </Text>
-                <Text style={styles.aboutDeveloper}>{ABOUT.developer}</Text>
-                <Text style={styles.aboutDescription}>{ABOUT.description}</Text>
-              </View>
-            </View>
-          </>
-        )}
-
-        {/* Bottom padding for tab bar */}
-        <View style={{ height: 80 }} />
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }} keyboardShouldPersistTaps="handled">
+        <View style={{ width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 16 }}>{children}</View>
       </ScrollView>
-
-      {/* Floating Action Button - Streams Tab Only */}
-      {activeTab === 'streams' && (
-        <Pressable
-          style={[styles.fab, { bottom: insets.bottom + 72 }]}
-          onPress={() => setIsAddingNew(true)}
-        >
-          <Ionicons name="add" size={28} color="#fff" />
-        </Pressable>
-      )}
-
-      {/* Tab Bar - Bottom Docked */}
-      <TabBar activeTab={activeTab} onTabChange={setActiveTab} theme={theme} bottomInset={insets.bottom} styles={styles} />
     </View>
   );
 }
 
-// ============================================================================
-// Styles
-// ============================================================================
-const createStyles = (theme: Theme) => StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: theme.bg.primary,
-  },
-  themeSelectorContainer: {
-    marginBottom: 8,
-  },
-  themeOptionsRow: {
-    flexDirection: 'row',
-    backgroundColor: theme.bg.tertiary,
-    borderRadius: 8,
-    padding: 4,
-    marginTop: 12,
-  },
-  themeOptionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: 6,
-    gap: 6,
-  },
-  themeOptionLabel: {
-    fontSize: 14,
-    color: theme.text.secondary,
-  },
-  loadingContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  loadingText: {
-    color: theme.text.muted,
-    fontSize: 16,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
-  },
-  backBtn: {
-    padding: 4,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: theme.text.primary,
-  },
-  addBtn: {
-    padding: 4,
-  },
-  // Tab Bar Styles - Bottom Docked
-  tabBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    backgroundColor: theme.bg.card,
-    borderTopWidth: 1,
-    borderTopColor: theme.border,
-    paddingBottom: 0, // Will be set dynamically with safe area
-    boxShadow: '0px -2px 8px rgba(0, 0, 0, 0.1)',
-    elevation: 8,
-  },
-  tab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 4,
-    gap: 2,
-    position: 'relative',
-  },
-  tabActive: {
-    // Active tab styling handled by indicator
-  },
-  tabLabel: {
-    fontSize: 10,
-    fontWeight: '500',
-    color: theme.text.muted,
-  },
-  tabLabelActive: {
-    color: theme.accent.primary,
-    fontWeight: '600',
-  },
-  tabIndicator: {
-    position: 'absolute',
-    top: 0,
-    left: 8,
-    right: 8,
-    height: 2,
-    backgroundColor: theme.accent.primary,
-    borderRadius: 2,
-  },
-  // Floating Action Button
-  fab: {
-    position: 'absolute',
-    right: 16,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: theme.accent.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    boxShadow: '0px 4px 8px rgba(0, 0, 0, 0.3)',
-    elevation: 8,
-  },
-  content: {
-    flex: 1,
-  },
-  contentContainer: {
-    padding: 16,
-  },
-  section: {
-    marginBottom: 24,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: theme.text.primary,
-    flex: 1,
-  },
-  sectionCount: {
-    fontSize: 12,
-    color: theme.text.muted,
-    backgroundColor: theme.bg.tertiary,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-  },
-  streamList: {
-    gap: 8,
-  },
-  streamItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.bg.card,
-    borderRadius: 10,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  streamItemLeft: {
-    flex: 1,
-    marginRight: 12,
-  },
-  streamItemHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
-  },
-  streamItemName: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: theme.text.primary,
-    flexShrink: 1,
-  },
-  streamItemUrl: {
-    fontSize: 11,
-    color: theme.text.muted,
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-  },
-  streamItemActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  streamItemAction: {
-    padding: 4,
-  },
-  liveBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: theme.accent.error + '20',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  liveDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: theme.accent.error,
-  },
-  liveText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: theme.accent.error,
-  },
-  defaultBadge: {
-    backgroundColor: theme.accent.success + '20',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  defaultText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: theme.accent.success,
-  },
-  infoBox: {
-    flexDirection: 'row',
-    gap: 12,
-    backgroundColor: theme.bg.tertiary,
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 24,
-  },
-  infoText: {
-    flex: 1,
-    fontSize: 13,
-    color: theme.text.secondary,
-    lineHeight: 18,
-  },
-  multiViewDescription: {
-    fontSize: 13,
-    color: theme.text.secondary,
-    marginBottom: 12,
-    lineHeight: 18,
-  },
-  limitControl: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: theme.bg.card,
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  limitLabel: {
-    fontSize: 15,
-    color: theme.text.primary,
-    fontWeight: '500',
-  },
-  limitStepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: theme.bg.tertiary,
-    borderRadius: 8,
-    padding: 4,
-  },
-  stepperBtn: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.bg.card,
-    borderRadius: 6,
-  },
-  stepperBtnDisabled: {
-    opacity: 0.5,
-  },
-  limitValue: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: theme.text.primary,
-    width: 24,
-    textAlign: 'center',
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 40,
-  },
-  emptyText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: theme.text.secondary,
-    marginTop: 12,
-  },
-  emptySubtext: {
-    fontSize: 13,
-    color: theme.text.muted,
-    marginTop: 4,
-  },
-  multiViewList: {
-    gap: 8,
-  },
-  multiViewItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: theme.bg.card,
-    borderRadius: 10,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  multiViewItemSelected: {
-    backgroundColor: theme.accent.primary + '15',
-    borderColor: theme.accent.primary + '50',
-  },
-  multiViewItemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  multiViewCheckbox: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: theme.bg.tertiary,
-    borderWidth: 1,
-    borderColor: theme.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  multiViewIndex: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: theme.accent.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  multiViewIndexText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#fff',
-  },
-  multiViewItemName: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: theme.text.secondary,
-    flex: 1,
-  },
-  multiViewItemNameSelected: {
-    color: theme.text.primary,
-    fontWeight: '600',
-  },
-  multiViewLiveBadge: {
-    backgroundColor: theme.accent.error + '20',
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 3,
-  },
-  multiViewLiveText: {
-    fontSize: 8,
-    fontWeight: '700',
-    color: theme.accent.error,
-  },
-  actionList: {
-    backgroundColor: theme.bg.card,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: theme.border,
-    overflow: 'hidden',
-  },
-  actionItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 14,
-    gap: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
-  },
-  actionText: {
-    flex: 1,
-    fontSize: 15,
-    color: theme.text.primary,
-  },
-  // About section
-  aboutBox: {
-    backgroundColor: theme.bg.card,
-    borderRadius: 10,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: theme.border,
-    gap: 6,
-  },
-  aboutAppName: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: theme.text.primary,
-  },
-  aboutVersion: {
-    fontSize: 12,
-    color: theme.text.muted,
-    marginBottom: 4,
-  },
-  aboutDeveloper: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.accent.primary,
-  },
-  aboutDescription: {
-    fontSize: 12,
-    color: theme.text.secondary,
-    lineHeight: 18,
-    marginTop: 4,
-  },
-  // Editor styles
-  editorContainer: {
-    flex: 1,
-  },
-  editorScrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  editorHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 24,
-  },
-  editorTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: theme.text.primary,
-  },
-  editorCloseBtn: {
-    padding: 4,
-  },
-  editorField: {
-    marginBottom: 20,
-  },
-  editorLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.text.secondary,
-    marginBottom: 8,
-  },
-  editorInput: {
-    backgroundColor: theme.bg.secondary,
-    borderRadius: 10,
-    padding: 14,
-    fontSize: 16,
-    color: theme.text.primary,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  editorInputUrl: {
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    fontSize: 13,
-    minHeight: 80,
-    textAlignVertical: 'top',
-  },
-  // Preview styles
-  previewSection: {
-    marginBottom: 20,
-  },
-  previewHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  previewLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: theme.text.secondary,
-  },
-  previewBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: theme.accent.primary + '20',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: theme.accent.primary + '40',
-  },
-  previewBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: theme.accent.primary,
-  },
-  previewContainer: {
-    backgroundColor: theme.bg.secondary,
-    borderRadius: 10,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  previewPlayer: {
-    aspectRatio: 16 / 9,
-    backgroundColor: '#000',
-    position: 'relative',
-  },
-  previewVideo: {
-    flex: 1,
-  },
-  previewOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  previewStatusText: {
-    fontSize: 12,
-    color: theme.text.secondary,
-  },
-  previewStatusBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 10,
-    backgroundColor: theme.bg.tertiary,
-  },
-  previewStatusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  previewStatusLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: theme.text.secondary,
-  },
-  editorRow: {
-    flexDirection: 'row',
-    gap: 16,
-    marginBottom: 24,
-  },
-  editorToggle: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: theme.bg.secondary,
-    borderRadius: 10,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  editorToggleLabel: {
-    fontSize: 14,
-    color: theme.text.primary,
-  },
-  editorActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingTop: 20,
-  },
-  editorDeleteBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    padding: 12,
-  },
-  editorDeleteText: {
-    fontSize: 15,
-    color: theme.accent.error,
-  },
-  editorActionsSpacer: {
-    flex: 1,
-  },
-  editorCancelBtn: {
-    padding: 12,
-    marginRight: 8,
-  },
-  editorCancelText: {
-    fontSize: 15,
-    color: theme.text.secondary,
-  },
-  editorSaveBtn: {
-    backgroundColor: theme.accent.primary,
-    borderRadius: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-  },
-  editorSaveText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#fff',
-  },
-  // Modal Styles
-  modalOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.8)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 1000,
-    padding: 20,
-  },
-  modalContent: {
-    width: '100%',
-    maxWidth: 400,
-    backgroundColor: theme.bg.card,
-    borderRadius: 12,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: theme.text.primary,
-    marginBottom: 8,
-  },
-  modalSubtitle: {
-    fontSize: 14,
-    color: theme.text.secondary,
-    marginBottom: 16,
-  },
-  modalInput: {
-    backgroundColor: theme.bg.tertiary,
-    borderRadius: 8,
-    padding: 12,
-    color: theme.text.primary,
-    fontSize: 14,
-    height: 120,
-    textAlignVertical: 'top',
-    marginBottom: 20,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 12,
-  },
-  modalCancelBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    backgroundColor: theme.bg.tertiary,
-  },
-  modalCancelText: {
-    color: theme.text.primary,
-    fontWeight: '600',
-  },
-  modalImportBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    backgroundColor: theme.accent.primary,
-    minWidth: 80,
-    alignItems: 'center',
-  },
-  modalBtnDisabled: {
-    opacity: 0.5,
-  },
-  modalImportText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
+function Section({ tk, title, count, action, children }: { tk: Tokens; title: string; count?: number | string; action?: { label: string; onPress: () => void }; children: React.ReactNode }) {
+  return (
+    <View style={{ marginTop: 24 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: tk.line }}>
+        <Text style={{ color: tk.text, fontWeight: '500', fontSize: 14 }}>{title}</Text>
+        {count != null && <Text style={{ color: tk.text3, fontFamily: mono, fontSize: 12 }}>{count}</Text>}
+        {action && (
+          <View style={{ marginLeft: 'auto' }}>
+            <TextBtn tk={tk} label={action.label} onPress={action.onPress} />
+          </View>
+        )}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+function Row({ tk, onPress, label, role = 'button', checked, children }: { tk: Tokens; onPress: () => void; label: string; role?: 'button' | 'checkbox'; checked?: boolean; children: React.ReactNode }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole={role}
+      accessibilityLabel={label}
+      accessibilityState={role === 'checkbox' ? { checked } : undefined}
+      style={({ pressed }) => [styles.row, { borderBottomColor: tk.lineSoft, backgroundColor: pressed ? tk.raised : 'transparent' }]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function TextBtn({ tk, label, onPress }: { tk: Tokens; label: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" hitSlop={8} style={{ paddingHorizontal: 6, minHeight: 28, justifyContent: 'center' }}>
+      <Text style={{ color: tk.text2, fontSize: 13 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function Muted({ tk, children }: { tk: Tokens; children: React.ReactNode }) {
+  return <Text style={{ color: tk.text3, fontSize: 13, paddingVertical: 10 }}>{children}</Text>;
+}
+
+function Field({ tk, label, value, onChangeText, placeholder, monoFont, multiline }: { tk: Tokens; label: string; value: string; onChangeText: (v: string) => void; placeholder?: string; monoFont?: boolean; multiline?: boolean }) {
+  return (
+    <View style={{ marginTop: 14 }}>
+      <Text style={{ color: tk.text2, fontSize: 12, paddingBottom: 4 }}>{label}</Text>
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={tk.text3}
+        accessibilityLabel={label}
+        autoCapitalize="none"
+        autoCorrect={false}
+        multiline={multiline}
+        style={[
+          styles.input,
+          { borderColor: tk.line, backgroundColor: tk.surface, color: tk.text, fontFamily: monoFont ? fonts.mono : fonts.sans },
+          multiline && { minHeight: 140, textAlignVertical: 'top', paddingVertical: 8 },
+        ]}
+      />
+    </View>
+  );
+}
+
+function Toggle({ tk, label, value, onChange }: { tk: Tokens; label: string; value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <View style={[styles.row, { borderBottomColor: tk.lineSoft }]}>
+      <Text style={{ color: tk.text, fontSize: 14, flex: 1 }}>{label}</Text>
+      <Switch value={value} onValueChange={onChange} accessibilityLabel={label} trackColor={{ true: tk.select, false: tk.line }} thumbColor={tk.isDark ? tk.text : '#fff'} />
+    </View>
+  );
+}
+
+function StreamEditor({ tk, stream, onSave, onCancel, onDelete }: { tk: Tokens; stream?: StreamConfig; onSave: (name: string, url: string, isLive: boolean, isFavorite: boolean) => Promise<void>; onCancel: () => void; onDelete?: () => void }) {
+  const [name, setName] = useState(stream?.name ?? '');
+  const [url, setUrl] = useState(stream?.url ?? '');
+  const [isLive, setIsLive] = useState(stream?.isLive ?? false);
+  const [isFavorite, setIsFavorite] = useState(stream?.isFavorite ?? true);
+  const [preview, setPreview] = useState(false);
+  const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
+  const player = useStreamVideoPlayer(preview && url.trim() ? url.trim() : null);
+
+  useEffect(() => setPreview(false), [url]);
+  useEffect(() => {
+    if (!player || !preview) return;
+    setStatus('loading');
+    player.muted = true;
+    player.loop = true;
+    const sub = player.addListener('statusChange', ({ status: st }: { status: string }) => {
+      if (st === 'readyToPlay') setStatus('playing');
+      else if (st === 'error') setStatus('error');
+    });
+    const t = setTimeout(() => {
+      try {
+        player.play();
+      } catch {
+        // reported through statusChange
+      }
+    }, 200);
+    return () => {
+      clearTimeout(t);
+      sub?.remove();
+      try {
+        player.pause();
+      } catch {
+        // already released
+      }
+    };
+  }, [player, preview]);
+
+  const valid = name.trim() && /^https?:\/\//i.test(url.trim());
+  const save = useCallback(() => {
+    if (!name.trim()) return notify('Name needed', 'Give the stream a name.');
+    if (!/^https?:\/\//i.test(url.trim())) return notify('Check the URL', 'The URL has to start with http:// or https://.');
+    onSave(name.trim(), url.trim(), isLive, isFavorite);
+  }, [name, url, isLive, isFavorite, onSave]);
+
+  return (
+    <View>
+      <Field tk={tk} label="Name" value={name} onChangeText={setName} placeholder="Lab camera" />
+      <Field tk={tk} label="URL" value={url} onChangeText={setUrl} placeholder="https://…/master.m3u8" monoFont />
+      <View style={{ marginTop: 12 }}>
+        <Toggle tk={tk} label="Live stream" value={isLive} onChange={setIsLive} />
+        <Toggle tk={tk} label="Show in quick access" value={isFavorite} onChange={setIsFavorite} />
+      </View>
+      <View style={{ marginTop: 14 }}>
+        {preview ? (
+          <>
+            <View style={{ width: '100%', aspectRatio: 16 / 9, backgroundColor: tk.video, borderRadius: 4, overflow: 'hidden' }}>
+              {player ? <StreamVideoView style={StyleSheet.absoluteFill} player={player} contentFit="contain" nativeControls={false} /> : null}
+            </View>
+            <Text style={{ color: status === 'error' ? tk.bad : tk.text2, fontFamily: mono, fontSize: 12, paddingTop: 6 }}>
+              {status === 'loading' ? 'Loading preview' : status === 'playing' ? 'Plays' : 'Could not play this URL'}
+            </Text>
+          </>
+        ) : (
+          <TextBtn tk={tk} label="Preview" onPress={() => (url.trim() ? setPreview(true) : notify('URL needed', 'Enter a URL to preview.'))} />
+        )}
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20 }}>
+        <Pressable onPress={save} accessibilityRole="button" accessibilityState={{ disabled: !valid }} style={[styles.primary, { backgroundColor: tk.invertBg, opacity: valid ? 1 : 0.5 }]}>
+          <Text style={{ color: tk.invertText, fontWeight: '500', fontSize: 13 }}>Save</Text>
+        </Pressable>
+        <Pressable onPress={onCancel} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
+          <Text style={{ color: tk.text, fontSize: 13 }}>Cancel</Text>
+        </Pressable>
+        {onDelete && (
+          <Pressable onPress={onDelete} accessibilityRole="button" style={{ marginLeft: 'auto', paddingHorizontal: 6 }} hitSlop={8}>
+            <Text style={{ color: tk.bad, fontSize: 13 }}>Delete stream</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function ImportBox({ tk, onImport, onCancel }: { tk: Tokens; onImport: (json: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState('');
+  return (
+    <View style={{ paddingBottom: 12 }}>
+      <Field tk={tk} label="Paste exported JSON" value={text} onChangeText={setText} monoFont multiline />
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+        <Pressable onPress={() => text.trim() && onImport(text)} accessibilityRole="button" style={[styles.primary, { backgroundColor: tk.invertBg }]}>
+          <Text style={{ color: tk.invertText, fontWeight: '500', fontSize: 13 }}>Import</Text>
+        </Pressable>
+        <Pressable onPress={onCancel} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
+          <Text style={{ color: tk.text, fontSize: 13 }}>Cancel</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  toolbar: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, borderBottomWidth: 1 },
+  icon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1 },
+  input: { height: 36, borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, fontSize: 14 },
+  primary: { height: 32, paddingHorizontal: 14, borderRadius: 6, justifyContent: 'center' },
+  secondary: { height: 32, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: 'center' },
 });

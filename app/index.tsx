@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Keyboard, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,7 +18,7 @@ import { Text } from '@/features/tracks/Text';
 
 // Tracks screen: DevTools-style properties next to the player, a
 // Perfetto-style timeline under it, and the requests in the selected range.
-// The previous screen (with multi-view) lives at /classic for now.
+// Multi-view lives at /multiview; a tile there opens /?url=…&id=….
 
 type PhoneTab = 'overview' | 'timeline' | 'requests' | 'events';
 
@@ -54,16 +54,26 @@ export default function TracksScreen() {
   const [zoom, setZoom] = useState<Zoom>(120);
   const [selection, setSelection] = useState<Range | null>(null);
   const [phoneTab, setPhoneTab] = useState<PhoneTab>('overview');
+  const params = useLocalSearchParams<{ url?: string; id?: string }>();
+
+  // Opened from a multi-view tile.
+  useEffect(() => {
+    if (params.url) {
+      setSelection(null);
+      setUrl(params.url);
+      setStreamId(params.id ?? null);
+    }
+  }, [params.url, params.id]);
 
   useEffect(() => {
-    if (!isLoading && !url) {
+    if (!isLoading && !url && !params.url) {
       const d = getDefaultStream();
       if (d) {
         setUrl(d.url);
         setStreamId(d.id);
       }
     }
-  }, [isLoading, url, getDefaultStream]);
+  }, [isLoading, url, getDefaultStream, params.url]);
 
   const player = useStreamVideoPlayer(url || null);
   useSessionRecorder(player, url);
@@ -135,6 +145,7 @@ export default function TracksScreen() {
             {url.replace(/^https?:\/\//, '')}
           </Text>
         </View>
+        <IconBtn tk={tk} icon="grid-outline" label="Multi-view" onPress={() => router.push('/multiview')} />
         <IconBtn tk={tk} icon="share-outline" label="Export session" onPress={exportSession} />
         <IconBtn tk={tk} icon="options-outline" label="Settings" onPress={() => router.push('/settings')} />
       </View>
@@ -209,7 +220,7 @@ function Toolbar({ tk, url, onLoad, compact }: { tk: Tokens; url: string; onLoad
           <Pressable onPress={exportSession} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
             <Text style={{ color: tk.text, fontSize: 13 }}>Export</Text>
           </Pressable>
-          <Pressable onPress={() => router.push('/classic')} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
+          <Pressable onPress={() => router.push('/multiview')} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
             <Text style={{ color: tk.text, fontSize: 13 }}>Multi-view</Text>
           </Pressable>
           <IconBtn tk={tk} icon="options-outline" label="Settings" onPress={() => router.push('/settings')} />
