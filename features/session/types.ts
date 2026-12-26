@@ -33,7 +33,7 @@ export interface SegmentLoad {
   url: string;
   variant: number | null;
   bytes: number;
-  ttfbMs: number;
+  ttfbMs: number | null; // null where the player doesn't report first byte (Android)
   loadMs: number; // request start to last byte
   duration: number; // media duration of the segment, seconds
 }

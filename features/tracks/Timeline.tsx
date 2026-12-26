@@ -112,7 +112,7 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
         </Track>
         <Track tk={tk} label="Segments" height={24}>
           {segments.length === 0 ? (
-            <Text style={{ color: tk.text3, fontSize: 11, paddingTop: 5 }}>Per-request timing is web only; see Bitrate for an estimate</Text>
+            <Text style={{ color: tk.text3, fontSize: 11, paddingTop: 5 }}>No per-request timing on this platform; see Bitrate for an estimate</Text>
           ) : (
             <SegmentMarks tk={tk} segments={segments} x={x} t0={t0} t1={t1} />
           )}
@@ -226,7 +226,7 @@ function BitrateMarks({ tk, samples, segments, variants, x, t0, t1, h }: MarkPro
         if (s.t + s.loadMs / 1000 < t0 || s.t > t1 || s.loadMs <= 0) return null;
         const tp = (s.bytes * 8) / (s.loadMs / 1000);
         const left = x(s.t);
-        const slow = s.loadMs > s.duration * 1000;
+        const slow = s.duration > 0 && s.loadMs > s.duration * 1000;
         return <View key={i} style={{ position: 'absolute', left, width: Math.max(2, x(s.t + s.loadMs / 1000) - left), top: y(tp), bottom: 0, backgroundColor: slow ? tk.bad : tk.barSoft }} />;
       })}
       {/* native: throughput estimated from buffer growth, one bar per sample */}
@@ -275,7 +275,7 @@ function SegmentMarks({ tk, segments, x, t0, t1 }: MarkProps & { segments: Segme
         const end = s.t + s.loadMs / 1000;
         if (end < t0 || s.t > t1) return null;
         const left = x(s.t);
-        const slow = s.loadMs > s.duration * 1000;
+        const slow = s.duration > 0 && s.loadMs > s.duration * 1000;
         return <View key={i} style={{ position: 'absolute', left, width: Math.max(2, x(end) - left), top: 6, height: 12, backgroundColor: slow ? tk.bad : tk.bar }} />;
       })}
     </>

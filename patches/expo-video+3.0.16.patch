@@ -1,0 +1,100 @@
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
+index 71164bf..4c23cf9 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
+@@ -13,6 +13,7 @@ import expo.modules.video.records.IsPlayingEventPayload
+ import expo.modules.video.records.MutedChangedEventPayload
+ import expo.modules.video.records.PlaybackError
+ import expo.modules.video.records.PlaybackRateChangedEventPayload
++import expo.modules.video.records.SegmentLoadEventPayload
+ import expo.modules.video.records.SourceChangedEventPayload
+ import expo.modules.video.records.StatusChangedEventPayload
+ import expo.modules.video.records.SubtitleTrack
+@@ -137,6 +138,12 @@ sealed class PlayerEvent {
+     override val emitToJS = false
+   }
+ 
++  // stream-debugger patch: JS-only, per-segment network timing.
++  data class SegmentLoaded(val payload: SegmentLoadEventPayload) : PlayerEvent() {
++    override val name = "segmentLoad"
++    override val jsEventPayload = payload
++  }
++
+   class PlayedToEnd : PlayerEvent() {
+     override val name = "playToEnd"
+   }
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+index 1c7a55c..2d8c63d 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+@@ -20,6 +20,8 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
+ import androidx.media3.exoplayer.DefaultRenderersFactory
+ import androidx.media3.exoplayer.ExoPlayer
+ import androidx.media3.exoplayer.analytics.AnalyticsListener
++import androidx.media3.exoplayer.source.LoadEventInfo
++import androidx.media3.exoplayer.source.MediaLoadData
+ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+ import androidx.media3.ui.PlayerView
+ import expo.modules.kotlin.AppContext
+@@ -37,6 +39,7 @@ import expo.modules.video.playbackService.ExpoVideoPlaybackService
+ import expo.modules.video.playbackService.PlaybackServiceConnection
+ import expo.modules.video.records.BufferOptions
+ import expo.modules.video.records.PlaybackError
++import expo.modules.video.records.SegmentLoadEventPayload
+ import expo.modules.video.records.TimeUpdate
+ import expo.modules.video.records.VideoSource
+ import expo.modules.video.utils.MutableWeakReference
+@@ -301,6 +304,30 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+       currentVideoTrack = availableVideoTracks.firstOrNull { it.format?.id == format.id }
+       super.onVideoInputFormatChanged(eventTime, format, decoderReuseEvaluation)
+     }
++
++    // stream-debugger patch: report each completed media segment request so
++    // the app can draw per-request timing, like hls.js does on web.
++    override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
++      super.onLoadCompleted(eventTime, loadEventInfo, mediaLoadData)
++      if (mediaLoadData.dataType != C.DATA_TYPE_MEDIA) return
++      if (mediaLoadData.trackType == C.TRACK_TYPE_AUDIO || mediaLoadData.trackType == C.TRACK_TYPE_TEXT) return
++      val format = mediaLoadData.trackFormat
++      val now = System.currentTimeMillis().toDouble()
++      sendEvent(
++        PlayerEvent.SegmentLoaded(
++          SegmentLoadEventPayload(
++            url = loadEventInfo.uri.toString(),
++            bytes = loadEventInfo.bytesLoaded.toDouble(),
++            loadMs = loadEventInfo.loadDurationMs.toDouble(),
++            startedAt = now - loadEventInfo.loadDurationMs,
++            mediaStartMs = if (mediaLoadData.mediaStartTimeMs == C.TIME_UNSET) null else mediaLoadData.mediaStartTimeMs.toDouble(),
++            mediaEndMs = if (mediaLoadData.mediaEndTimeMs == C.TIME_UNSET) null else mediaLoadData.mediaEndTimeMs.toDouble(),
++            bitrate = format?.bitrate?.takeIf { it != Format.NO_VALUE },
++            height = format?.height?.takeIf { it != Format.NO_VALUE }
++          )
++        )
++      )
++    }
+   }
+ 
+   init {
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
+index 2cbc397..e3b8122 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
+@@ -38,6 +38,18 @@ class PlaybackRateChangedEventPayload(
+   @Field val oldPlaybackRate: Float?
+ ) : VideoEventPayload
+ 
++// stream-debugger patch: one completed media segment request.
++class SegmentLoadEventPayload(
++  @Field val url: String,
++  @Field val bytes: Double,
++  @Field val loadMs: Double,
++  @Field val startedAt: Double,
++  @Field val mediaStartMs: Double?,
++  @Field val mediaEndMs: Double?,
++  @Field val bitrate: Int?,
++  @Field val height: Int?
++) : VideoEventPayload
++
+ class TimeUpdate(
+   @Field var currentTime: Double = .0,
+   @Field var currentOffsetFromLive: Float?,

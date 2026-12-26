@@ -47,7 +47,7 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
       </View>
       {rows.length === 0 ? (
         <Text style={{ color: tk.text3, fontSize: 13, paddingVertical: 8 }}>
-          {segments.length === 0 ? 'No segment requests recorded. Per-request timing comes from hls.js on the web build; on Android and iOS the timeline shows throughput estimated from buffer growth.' : 'No requests in this range.'}
+          {segments.length === 0 ? 'No segment requests recorded. Per-request timing comes from hls.js on web and ExoPlayer on Android; on iOS the timeline shows throughput estimated from buffer growth.' : 'No requests in this range.'}
         </Text>
       ) : (
         <ScrollView horizontal contentContainerStyle={{ minWidth: '100%' }}>
@@ -69,7 +69,7 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
                   <Text numberOfLines={1} style={[c(slow), { flex: COLS[0].w }]}>{fileName(s.url)}</Text>
                   <Text style={[c(), { flex: COLS[1].w }]}>{v?.height ? `${v.height}p` : (s.variant ?? '–')}</Text>
                   <Text style={[c(), { flex: COLS[2].w }]}>{fmtBytes(s.bytes)}</Text>
-                  <Text style={[c(s.ttfbMs > 1000), { flex: COLS[3].w }]}>{Math.round(s.ttfbMs).toLocaleString()} ms</Text>
+                  <Text style={[c((s.ttfbMs ?? 0) > 1000), { flex: COLS[3].w }]}>{s.ttfbMs == null ? '–' : `${Math.round(s.ttfbMs).toLocaleString()} ms`}</Text>
                   <Text style={[c(slow), { flex: COLS[4].w }]}>{(s.loadMs / 1000).toFixed(2)} s</Text>
                   <Text style={[c(), { flex: COLS[5].w }]}>{s.duration.toFixed(2)} s</Text>
                   <Text style={[c(slow), { flex: COLS[6].w }]}>{ratio.toFixed(2)}</Text>

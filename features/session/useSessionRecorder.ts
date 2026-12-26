@@ -159,6 +159,27 @@ export function useSessionRecorder(player: any, url: string) {
       }
     });
 
+    // Android (patched expo-video, see patches/): ExoPlayer load events.
+    let nativeSeq = 0;
+    on('segmentLoad', (d: { url: string; bytes: number; loadMs: number; startedAt: number; mediaStartMs: number | null; mediaEndMs: number | null; bitrate: number | null; height: number | null }) => {
+      const duration = d.mediaStartMs != null && d.mediaEndMs != null ? (d.mediaEndMs - d.mediaStartMs) / 1000 : 0;
+      const t = (d.startedAt - s.get().startedAt) / 1000;
+      const name = d.url.split('?')[0];
+      s.addSegment({
+        t,
+        sn: name.slice(name.lastIndexOf('/') + 1) || ++nativeSeq,
+        url: d.url,
+        variant: matchVariant(s.get().variants, d.bitrate, d.height),
+        bytes: d.bytes,
+        ttfbMs: null,
+        loadMs: d.loadMs,
+        duration,
+      });
+      if (duration > 0 && d.loadMs > duration * 1000) {
+        s.log('segment', `Segment took ${(d.loadMs / 1000).toFixed(2)} s for ${duration.toFixed(2)} s of media`, 'warn');
+      }
+    });
+
     on('hlsError', ({ fatal, details }: { fatal: boolean; details: string }) => {
       s.log('error', `${fatal ? 'Fatal' : 'Recoverable'}: ${details}`, fatal ? 'error' : 'warn');
     });
