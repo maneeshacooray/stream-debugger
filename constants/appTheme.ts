@@ -1,4 +1,4 @@
-import { Platform, useColorScheme } from 'react-native';
+import { useColorScheme } from 'react-native';
 
 /**
  * Centralized theme configuration for Stream Debugger
@@ -28,78 +28,54 @@ export interface Theme {
   border: string;
 }
 
-export const defaultTheme = {
-  isDark: true,
-  bg: {
-    primary: '#0a0a0f',
-    secondary: '#101018',
-    tertiary: '#18181f',
-    card: '#141420',
-    elevated: '#1c1c28',
-  },
-  accent: {
-    primary: '#818cf8',
-    success: '#34d399',
-    warning: '#fbbf24',
-    error: '#f87171',
-    info: '#60a5fa',
-  },
-  text: {
-    primary: '#f8fafc',
-    secondary: '#94a3b8',
-    muted: '#64748b',
-  },
-  border: '#252535',
-} as const;
-
-// Theme type is now defined explicitly above
-
 export const darkTheme: Theme = {
   isDark: true,
+  // Matches features/tracks/tokens.ts (dark).
   bg: {
-    primary: '#0a0a0f',
-    secondary: '#101018',
-    tertiary: '#18181f',
-    card: '#141420',
-    elevated: '#1c1c28',
+    primary: '#161514',
+    secondary: '#1c1b1a',
+    tertiary: '#242321',
+    card: '#1c1b1a',
+    elevated: '#242321',
   },
   accent: {
-    primary: '#818cf8',
-    success: '#34d399',
-    warning: '#fbbf24',
-    error: '#f87171',
-    info: '#60a5fa',
+    primary: '#7aaef7',
+    success: '#a3a19d',
+    warning: '#e0a54b',
+    error: '#f0706a',
+    info: '#7aaef7',
   },
   text: {
-    primary: '#f8fafc',
-    secondary: '#94a3b8',
-    muted: '#64748b',
+    primary: '#ecebe9',
+    secondary: '#a3a19d',
+    muted: '#8c8a86',
   },
-  border: '#252535',
+  border: '#2b2a28',
 };
 
 export const lightTheme: Theme = {
   isDark: false,
+  // Matches features/tracks/tokens.ts (light).
   bg: {
-    primary: '#ffffff',
-    secondary: '#f8fafc',
-    tertiary: '#f1f5f9',
-    card: '#ffffff',
-    elevated: '#f8fafc',
+    primary: '#fbfaf9',
+    secondary: '#f3f2f0',
+    tertiary: '#ebe9e6',
+    card: '#fbfaf9',
+    elevated: '#f3f2f0',
   },
   accent: {
-    primary: '#6366f1',
-    success: '#10b981',
-    warning: '#f59e0b',
-    error: '#ef4444',
-    info: '#3b82f6',
+    primary: '#2f6bd6',
+    success: '#55534f',
+    warning: '#9a5b00',
+    error: '#b3261e',
+    info: '#2f6bd6',
   },
   text: {
-    primary: '#0f172a',
-    secondary: '#475569',
-    muted: '#94a3b8',
+    primary: '#1f1e1c',
+    secondary: '#55534f',
+    muted: '#6b6965',
   },
-  border: '#e2e8f0',
+  border: '#e3e1de',
 };
 
 /**
@@ -117,33 +93,3 @@ export function useAppTheme(mode?: 'system' | 'light' | 'dark'): Theme {
 
   return isDark ? darkTheme : lightTheme;
 }
-
-// Keep a static export for non-component usage (fallback)
-export const theme = defaultTheme;
-
-// Log level colors
-export const logColors = {
-  info: theme.accent.info,
-  warn: theme.accent.warning,
-  error: theme.accent.error,
-  debug: theme.text.muted,
-} as const;
-
-// Log category colors
-export const categoryColors = {
-  http: '#22d3ee',
-  player: '#a78bfa',
-  system: '#94a3b8',
-} as const;
-
-// Network quality colors
-export const qualityColors = {
-  excellent: '#34d399',
-  good: '#60a5fa',
-  fair: '#fbbf24',
-  poor: '#f87171',
-  offline: '#64748b',
-} as const;
-
-// Font family helper
-export const monoFont = Platform.OS === 'ios' ? 'Menlo' : 'monospace';

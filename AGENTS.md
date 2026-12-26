@@ -20,7 +20,8 @@ There is no test suite yet — rely on `npm run lint` and TypeScript (`strict` m
 ## Layout
 
 - `app/` — `expo-router` file-based routes (typed routes enabled).
-- `components/` — shared UI; `components/ui/` for lower-level primitives.
+- `features/session/` — playback session store and recorder; `features/tracks/` — Tracks UI (timeline, panels, overlay, tokens).
+- `components/` — player view wrappers and the playlist (`StreamMetadata`) view.
 - `hooks/` — shared hooks, including `.web.ts` platform overrides.
 - `config/streams.ts` — sample/test stream URLs used by the app.
 - `constants/` — theme and static content.
@@ -29,7 +30,8 @@ There is no test suite yet — rely on `npm run lint` and TypeScript (`strict` m
 
 - TypeScript strict mode; use the `@/*` path alias (maps to repo root) instead of relative `../../` imports.
 - Follow the existing `eslint-config-expo` rules (`eslint.config.js`) — run `npm run lint` before finishing a task.
-- Component filenames are kebab-case (`themed-text.tsx`) except a few PascalCase exceptions (`DeviceStats.tsx`, `StreamMetadata.tsx`, `NetworkQualityIndicator.tsx`); match the existing file's casing when editing it, default to kebab-case for new files.
+- UI follows the Tracks design: tokens in `features/tracks/tokens.ts`, the Geist `Text` wrapper in `features/tracks/Text.tsx`, hairlines instead of cards, colour only for meaning (red stalls/errors, amber warnings, blue selection). New screens use these, not `constants/appTheme.ts` (kept only for `StreamMetadata`).
+- Match the existing file's casing when editing it; new feature components live under `features/`.
 - This is a UI-heavy app: when changing rendering/layout code, check behavior on both web and native if possible (or call it out in the PR description).
 
 ## CI

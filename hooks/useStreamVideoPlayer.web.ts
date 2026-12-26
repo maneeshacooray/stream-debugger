@@ -8,7 +8,7 @@ import { useMemo } from 'react';
 // entirely on the browser's native HLS support, which only Safari has. Every
 // other browser fails to play .m3u8 sources ("No video with supported format
 // and MIME type found"). This module mirrors the small slice of expo-video's
-// VideoPlayer API that app/classic.tsx actually uses, backed by a real
+// VideoPlayer API that the player screens actually uses, backed by a real
 // <video> element wired up to hls.js, so HLS streams play on Chrome/Firefox/
 // Edge too. Safari (and anything else with native HLS support) still uses
 // the browser's built-in player, since it's the more accurate reference.

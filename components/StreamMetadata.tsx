@@ -5,9 +5,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+
+import { Text } from '@/features/tracks/Text';
+import { fonts } from '@/features/tracks/tokens';
 
 import { fetchHLSManifest } from '../config/streams';
 import { Theme } from '../constants/appTheme';
@@ -422,7 +424,7 @@ function StreamMetadataComponent({ streamUrl, theme, standalone }: StreamMetadat
     if (!playlist || playlist.segments.length === 0) return null;
     return playlist.segments.map((segment, idx) => (
       <View key={idx} style={styles.segmentItem}>
-        <Text style={styles.segmentIndex}>#{idx + 1}</Text>
+        <Text style={styles.segmentIndex}>{idx + 1}</Text>
         <Text style={styles.segmentDuration}>
           {segment.formattedDuration || '--'}
         </Text>
@@ -431,7 +433,7 @@ function StreamMetadataComponent({ streamUrl, theme, standalone }: StreamMetadat
         </Text>
         {segment.discontinuity && (
           <View style={styles.discontinuityBadge}>
-            <Text style={styles.discontinuityText}>DISC</Text>
+            <Text style={styles.discontinuityText}>discontinuity</Text>
           </View>
         )}
       </View>
@@ -699,15 +701,10 @@ export const StreamMetadata = memo(StreamMetadataComponent);
 // ============================================================================
 const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
   container: {
-    backgroundColor: theme.bg.card,
-    borderRadius: standalone ? 0 : 10,
-    borderWidth: standalone ? 0 : 1,
-    borderColor: theme.border,
-    marginHorizontal: standalone ? 0 : 12,
-    marginTop: standalone ? 0 : 8,
-    marginBottom: standalone ? 0 : 12,
-    overflow: 'hidden',
     flex: standalone ? 1 : undefined,
+    overflow: 'hidden',
+    borderTopWidth: standalone ? 0 : 1,
+    borderTopColor: theme.border,
   },
   header: {
     flexDirection: 'row',
@@ -727,14 +724,11 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
     fontWeight: '600',
   },
   typeBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    paddingHorizontal: 0,
   },
   typeBadgeText: {
-    color: '#fff',
-    fontSize: 10,
-    fontWeight: '700',
+    color: theme.text.secondary,
+    fontSize: 12,
   },
   headerRight: {
     flexDirection: 'row',
@@ -751,25 +745,25 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
   },
   toggleRow: {
     flexDirection: 'row',
-    padding: 8,
-    gap: 8,
+    gap: 16,
+    paddingHorizontal: 0,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.border,
   },
   toggleBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    backgroundColor: theme.bg.tertiary,
+    paddingVertical: 2,
   },
   toggleBtnActive: {
-    backgroundColor: theme.accent.primary,
+    borderBottomWidth: 0,
   },
   toggleBtnText: {
-    color: theme.text.secondary,
-    fontSize: 12,
-    fontWeight: '500',
+    color: theme.text.muted,
+    fontSize: 13,
   },
   toggleBtnTextActive: {
-    color: '#fff',
+    color: theme.text.primary,
+    textDecorationLine: 'underline',
   },
   rawContainer: {
     maxHeight: standalone ? undefined : 300,
@@ -777,15 +771,15 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
     flex: standalone ? 1 : undefined,
   },
   rawContent: {
-    fontFamily: 'monospace',
-    fontSize: 10,
+    fontFamily: fonts.mono,
+    fontSize: 11,
     color: theme.text.secondary,
-    padding: 12,
-    lineHeight: 14,
+    paddingVertical: 12,
+    lineHeight: 16,
   },
   parsedContainer: {
     maxHeight: standalone ? undefined : 350,
-    padding: 12,
+    paddingVertical: 12,
     flex: standalone ? 1 : undefined,
   },
   section: {
@@ -794,8 +788,11 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
   sectionTitle: {
     color: theme.text.primary,
     fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 8,
+    fontWeight: '500',
+    paddingBottom: 6,
+    marginBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.border,
   },
   infoGrid: {
     flexDirection: 'row',
@@ -807,19 +804,18 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
   },
   infoLabel: {
     color: theme.text.muted,
-    fontSize: 10,
+    fontSize: 11,
     marginBottom: 2,
   },
   infoValue: {
     color: theme.text.primary,
     fontSize: 13,
-    fontWeight: '500',
+    fontFamily: fonts.mono,
   },
   variantItem: {
-    backgroundColor: theme.bg.tertiary,
-    borderRadius: 6,
-    padding: 10,
-    marginBottom: 8,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.bg.tertiary,
   },
   variantHeader: {
     flexDirection: 'row',
@@ -829,18 +825,18 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
   },
   variantResolution: {
     color: theme.text.primary,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 13,
+    fontFamily: fonts.mono,
   },
   variantBitrate: {
-    color: theme.accent.info,
+    color: theme.text.secondary,
     fontSize: 12,
-    fontWeight: '500',
+    fontFamily: fonts.mono,
   },
   variantCodecs: {
     color: theme.text.muted,
     fontSize: 11,
-    fontFamily: 'monospace',
+    fontFamily: fonts.mono,
     marginBottom: 2,
   },
   variantFps: {
@@ -851,7 +847,7 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
   variantUri: {
     color: theme.text.muted,
     fontSize: 10,
-    fontFamily: 'monospace',
+    fontFamily: fonts.mono,
   },
   segmentsList: {
     gap: 4,
@@ -859,40 +855,36 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
   segmentItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.bg.tertiary,
-    borderRadius: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingVertical: 5,
     gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.bg.tertiary,
   },
   segmentIndex: {
     color: theme.text.muted,
     fontSize: 10,
-    fontFamily: 'monospace',
+    fontFamily: fonts.mono,
     width: 30,
   },
   segmentDuration: {
-    color: theme.accent.success,
+    color: theme.text.primary,
     fontSize: 11,
-    fontFamily: 'monospace',
+    fontFamily: fonts.mono,
     width: 60,
   },
   segmentUri: {
     color: theme.text.secondary,
     fontSize: 10,
-    fontFamily: 'monospace',
+    fontFamily: fonts.mono,
     flex: 1,
   },
   discontinuityBadge: {
-    backgroundColor: theme.accent.warning,
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-    borderRadius: 3,
+    paddingHorizontal: 0,
   },
   discontinuityText: {
-    color: '#000',
-    fontSize: 8,
-    fontWeight: '700',
+    color: theme.accent.warning,
+    fontSize: 11,
+    fontFamily: fonts.mono,
   },
   moreSegments: {
     color: theme.text.muted,
