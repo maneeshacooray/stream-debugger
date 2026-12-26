@@ -11,7 +11,6 @@ const FULLSCREEN_OPTIONS = { enable: false };
 
 interface Props {
   tk: Tokens;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   player: any;
   immersive: boolean;
   onToggleImmersive: () => void;

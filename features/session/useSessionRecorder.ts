@@ -23,7 +23,6 @@ function codecOf(mimeType: string | null | undefined): string | null {
  * `player` is typed loosely on purpose: the two player classes share the
  * event names used here but not a common TypeScript interface.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function useSessionRecorder(player: any, url: string) {
   useEffect(() => {
     if (!player || !url) return;
