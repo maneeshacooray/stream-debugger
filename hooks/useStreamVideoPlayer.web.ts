@@ -8,7 +8,7 @@ import { useMemo } from 'react';
 // entirely on the browser's native HLS support, which only Safari has. Every
 // other browser fails to play .m3u8 sources ("No video with supported format
 // and MIME type found"). This module mirrors the small slice of expo-video's
-// VideoPlayer API that app/index.tsx actually uses, backed by a real
+// VideoPlayer API that app/classic.tsx actually uses, backed by a real
 // <video> element wired up to hls.js, so HLS streams play on Chrome/Firefox/
 // Edge too. Safari (and anything else with native HLS support) still uses
 // the browser's built-in player, since it's the more accurate reference.
@@ -127,6 +127,20 @@ export class WebStreamVideoPlayer {
     } catch {
       return 0;
     }
+  }
+
+  /** Dropped and total decoded frames, from the browser's playback quality API. */
+  get playbackQuality(): { dropped: number; total: number } | null {
+    const v = this.video as (HTMLVideoElement & { getVideoPlaybackQuality?: () => VideoPlaybackQuality }) | null;
+    if (!v?.getVideoPlaybackQuality) return null;
+    const q = v.getVideoPlaybackQuality();
+    return { dropped: q.droppedVideoFrames, total: q.totalVideoFrames };
+  }
+
+  /** Playback engine label shown in the Properties table. */
+  get engine(): string {
+    if (this.hls) return `hls.js ${Hls.version} · MSE`;
+    return this.video ? 'native <video>' : '';
   }
 
   get videoTrack(): StreamVideoTrack | null {
@@ -370,19 +384,50 @@ export class WebStreamVideoPlayer {
         if (data.fatal) {
           this.setStatus('error', { message: `${data.type}: ${data.details}` });
         }
+        this.emit('hlsError', { fatal: data.fatal, type: data.type, details: data.details });
       });
-      hls.on(Hls.Events.LEVEL_SWITCHED, () => {
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
         this._cachedVideoTrack = undefined;
         this.emit('videoTrackChange', { videoTrack: this.videoTrack });
+        this.emit('levelSwitched', { level: data.level });
+      });
+
+      // Per-segment network timing for the Segments track. Only hls.js
+      // exposes this; native players don't report individual requests.
+      hls.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+        const frag = data.frag;
+        if (frag.sn === 'initSegment') return;
+        const st = frag.stats;
+        this.emit('segmentLoaded', {
+          sn: frag.sn,
+          url: frag.url,
+          level: frag.level,
+          bytes: st.total || st.loaded,
+          ttfbMs: Math.max(0, st.loading.first - st.loading.start),
+          loadMs: Math.max(0, st.loading.end - st.loading.start),
+          duration: frag.duration,
+          // Convert from performance.now() to epoch ms so the recorder can
+          // place the request on the session clock.
+          startedAt: Date.now() - (performance.now() - st.loading.start),
+        });
       });
 
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
         this._cachedAudioTrack = undefined;
       });
 
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         this._cachedVideoTrack = undefined;
         this._cachedAudioTrack = undefined;
+        this.emit('levelsParsed', {
+          levels: data.levels.map((l) => ({
+            bandwidth: l.bitrate,
+            width: l.width || null,
+            height: l.height || null,
+            codecs: [l.videoCodec, l.audioCodec].filter(Boolean).join(',') || null,
+            frameRate: l.attrs?.['FRAME-RATE'] ? Number(l.attrs['FRAME-RATE']) : null,
+          })),
+        });
       });
 
       hls.loadSource(this.uri);

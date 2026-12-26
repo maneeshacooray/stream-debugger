@@ -1,0 +1,144 @@
+import { useSyncExternalStore } from 'react';
+
+import type { EventKind, PlayerProps, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
+
+// One store for the whole playback session. Recorders push into it, the
+// screen reads from it through useSession(). Lists are capped so a long
+// live session can't grow without bound.
+
+const MAX_SAMPLES = 7200; // one hour at 2 Hz
+const MAX_SEGMENTS = 2000;
+const MAX_EVENTS = 2000;
+
+const emptyProps = (): PlayerProps => ({
+  engine: '',
+  videoCodec: null,
+  width: null,
+  height: null,
+  frameRate: null,
+  audioCodec: null,
+  bitrate: null,
+  duration: null,
+  isLive: false,
+  startupMs: null,
+  droppedFrames: null,
+  totalFrames: null,
+});
+
+function push<T>(list: T[], item: T, max: number): T[] {
+  const next = list.length >= max ? list.slice(list.length - max + 1) : list.slice();
+  next.push(item);
+  return next;
+}
+
+class SessionStore {
+  private session: Session = {
+    url: '',
+    startedAt: Date.now(),
+    variants: [],
+    samples: [],
+    segments: [],
+    stalls: [],
+    events: [],
+    props: emptyProps(),
+  };
+  private listeners = new Set<() => void>();
+  private nextEventId = 1;
+  private scheduled = false;
+
+  subscribe = (cb: () => void) => {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  };
+
+  get = () => this.session;
+
+  /** Seconds since the session started. */
+  now() {
+    return (Date.now() - this.session.startedAt) / 1000;
+  }
+
+  // Batch notifications: a timeUpdate, a segment and an event often arrive in
+  // the same tick, and the timeline only needs to redraw once for all three.
+  private notify() {
+    if (this.scheduled) return;
+    this.scheduled = true;
+    setTimeout(() => {
+      this.scheduled = false;
+      this.listeners.forEach((l) => l());
+    }, 0);
+  }
+
+  private set(patch: Partial<Session>) {
+    this.session = { ...this.session, ...patch };
+    this.notify();
+  }
+
+  reset(url: string) {
+    this.nextEventId = 1;
+    this.set({
+      url,
+      startedAt: Date.now(),
+      variants: [],
+      samples: [],
+      segments: [],
+      stalls: [],
+      events: [],
+      props: emptyProps(),
+    });
+  }
+
+  setVariants(variants: Variant[]) {
+    this.set({ variants });
+  }
+
+  setProps(patch: Partial<PlayerProps>) {
+    this.set({ props: { ...this.session.props, ...patch } });
+  }
+
+  addSample(s: Sample) {
+    this.set({ samples: push(this.session.samples, s, MAX_SAMPLES) });
+  }
+
+  addSegment(s: SegmentLoad) {
+    this.set({ segments: push(this.session.segments, s, MAX_SEGMENTS) });
+  }
+
+  startStall(t: number) {
+    const last = this.session.stalls[this.session.stalls.length - 1];
+    if (last && last.end === null) return;
+    const stall: Stall = { start: t, end: null };
+    this.set({ stalls: [...this.session.stalls, stall] });
+  }
+
+  endStall(t: number): Stall | null {
+    const stalls = this.session.stalls;
+    const last = stalls[stalls.length - 1];
+    if (!last || last.end !== null) return null;
+    const done = { ...last, end: t };
+    this.set({ stalls: [...stalls.slice(0, -1), done] });
+    return done;
+  }
+
+  log(kind: EventKind, message: string, level: SessionEvent['level'] = 'info') {
+    const ev: SessionEvent = { id: this.nextEventId++, t: this.now(), kind, level, message };
+    this.set({ events: push(this.session.events, ev, MAX_EVENTS) });
+  }
+
+  toJSON() {
+    return JSON.stringify({ format: 'stream-debugger-session', version: 1, ...this.session }, null, 2);
+  }
+}
+
+export const sessionStore = new SessionStore();
+
+/** Subscribe a component to one slice of the session. */
+export function useSession<T>(select: (s: Session) => T): T {
+  return useSyncExternalStore(
+    sessionStore.subscribe,
+    () => select(sessionStore.get()),
+    () => select(sessionStore.get()),
+  );
+}

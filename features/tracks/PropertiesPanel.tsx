@@ -1,0 +1,137 @@
+import React, { memo, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { StreamMetadata } from '@/components/StreamMetadata';
+import { darkTheme, lightTheme } from '@/constants/appTheme';
+import { useSession } from '@/features/session/store';
+import type { Session } from '@/features/session/types';
+
+import { fmtClock, fmtMbps, mono, type Tokens } from './tokens';
+
+// DevTools Media panel layout: Properties / Events / Manifest. Events is the
+// old Logs tab, now fed by the session recorder.
+
+export type PanelTab = 'properties' | 'events' | 'manifest';
+
+export function propertyRows(s: Session): { k: string; v: string; bad?: boolean }[] {
+  const p = s.props;
+  const current = s.samples[s.samples.length - 1];
+  const v = current?.variant != null ? s.variants[current.variant] : undefined;
+  const stalled = s.stalls.reduce((sum, x) => sum + ((x.end ?? s.samples[s.samples.length - 1]?.t ?? x.start) - x.start), 0);
+  const lastSegs = s.segments.slice(-5).filter((x) => x.loadMs > 0);
+  const tput = lastSegs.length ? lastSegs.reduce((a, x) => a + (x.bytes * 8) / (x.loadMs / 1000), 0) / lastSegs.length : null;
+  return [
+    { k: 'Engine', v: p.engine || '–' },
+    { k: 'Video', v: [p.videoCodec, p.width && p.height ? `${p.width}×${p.height}` : null, p.frameRate ? `${p.frameRate} fps` : null].filter(Boolean).join(' · ') || '–' },
+    { k: 'Audio', v: p.audioCodec ?? '–' },
+    { k: 'Variant', v: v ? `${v.index + 1} of ${s.variants.length} · ${fmtMbps(v.bandwidth)}` : fmtMbps(p.bitrate) },
+    { k: 'Throughput', v: tput ? `${fmtMbps(tput)} · last ${lastSegs.length} segments` : '–' },
+    { k: 'Forward buffer', v: current ? `${current.buffer.toFixed(1)} s` : '–' },
+    { k: 'Position', v: current ? `${fmtClock(current.mediaTime, true)}${p.duration ? ` / ${fmtClock(p.duration, true)}` : p.isLive ? ' · live' : ''}` : '–' },
+    { k: 'Startup', v: p.startupMs != null ? `${p.startupMs} ms` : '–' },
+    { k: 'Dropped frames', v: p.totalFrames != null ? `${p.droppedFrames ?? 0} / ${p.totalFrames.toLocaleString()}` : '–', bad: !!p.droppedFrames },
+    { k: 'Stalls', v: s.stalls.length ? `${s.stalls.length} · ${stalled.toFixed(2)} s total` : '0', bad: s.stalls.length > 0 },
+  ];
+}
+
+export const PropertiesTable = memo(function PropertiesTable({ tk }: { tk: Tokens }) {
+  const session = useSession((s) => s);
+  const rows = useMemo(() => propertyRows(session), [session]);
+  return (
+    <View>
+      {rows.map((r) => (
+        <View key={r.k} style={[styles.kv, { borderBottomColor: tk.lineSoft }]}>
+          <Text style={{ width: '42%', color: tk.text3, fontSize: 12.5 }}>{r.k}</Text>
+          <Text style={{ flex: 1, color: r.bad ? tk.bad : tk.text, fontFamily: mono, fontSize: 12.5 }}>{r.v}</Text>
+        </View>
+      ))}
+    </View>
+  );
+});
+
+export const EventList = memo(function EventList({ tk, limit }: { tk: Tokens; limit?: number }) {
+  const events = useSession((s) => s.events);
+  const [q, setQ] = useState('');
+  const [errorsOnly, setErrorsOnly] = useState(false);
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    let list = events;
+    if (errorsOnly) list = list.filter((e) => e.level !== 'info');
+    if (needle) list = list.filter((e) => e.message.toLowerCase().includes(needle) || e.kind.includes(needle));
+    return list.slice(-(limit ?? 300)).reverse();
+  }, [events, q, errorsOnly, limit]);
+  const problems = events.filter((e) => e.level !== 'info').length;
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 6 }}>
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder="Filter"
+          placeholderTextColor={tk.text3}
+          accessibilityLabel="Filter events"
+          style={{ flex: 1, height: 28, borderWidth: 1, borderColor: tk.line, borderRadius: 6, paddingHorizontal: 8, color: tk.text, fontSize: 12.5, backgroundColor: tk.surface }}
+        />
+        <Pressable onPress={() => setErrorsOnly((v) => !v)} accessibilityRole="checkbox" accessibilityState={{ checked: errorsOnly }} hitSlop={8}>
+          <Text style={{ color: errorsOnly ? tk.text : tk.text2, fontSize: 12.5 }}>
+            {errorsOnly ? '✓ ' : ''}Problems {problems}
+          </Text>
+        </Pressable>
+      </View>
+      <ScrollView style={{ flex: 1 }} nestedScrollEnabled>
+        {shown.map((e) => (
+          <View key={e.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 3 }}>
+            <Text style={{ fontFamily: mono, fontSize: 12, color: tk.text3, width: 64 }}>{fmtClock(e.t, true)}</Text>
+            <Text style={{ fontFamily: mono, fontSize: 12, color: tk.text3, width: 60 }}>{e.kind}</Text>
+            <Text style={{ fontFamily: mono, fontSize: 12, flex: 1, color: e.level === 'error' ? tk.bad : e.level === 'warn' ? tk.warn : tk.text }}>{e.message}</Text>
+          </View>
+        ))}
+      </ScrollView>
+    </View>
+  );
+});
+
+export const PropertiesPanel = memo(function PropertiesPanel({ tk, url }: { tk: Tokens; url: string }) {
+  const [tab, setTab] = useState<PanelTab>('properties');
+  const eventCount = useSession((s) => s.events.length);
+  const problems = useSession((s) => s.events.filter((e) => e.level === 'error').length);
+
+  const tabBtn = (id: PanelTab, label: string, count?: number, bad?: boolean) => (
+    <Pressable
+      key={id}
+      onPress={() => setTab(id)}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: tab === id }}
+      style={[styles.tab, tab === id && { borderBottomColor: tk.text }]}
+    >
+      <Text style={{ fontSize: 13, color: tab === id ? tk.text : tk.text3 }}>
+        {label}
+        {count != null ? <Text style={{ fontFamily: mono, color: bad ? tk.bad : undefined }}> {count}</Text> : null}
+      </Text>
+    </Pressable>
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View accessibilityRole="tablist" style={[styles.tabs, { borderBottomColor: tk.line }]}>
+        {tabBtn('properties', 'Properties')}
+        {tabBtn('events', 'Events', eventCount, problems > 0)}
+        {tabBtn('manifest', 'Manifest')}
+      </View>
+      {tab === 'properties' && <PropertiesTable tk={tk} />}
+      {tab === 'events' && <EventList tk={tk} />}
+      {tab === 'manifest' && (
+        <ScrollView style={{ flex: 1 }} nestedScrollEnabled>
+          <StreamMetadata streamUrl={url} theme={tk.isDark ? darkTheme : lightTheme} standalone />
+        </ScrollView>
+      )}
+    </View>
+  );
+});
+
+const styles = StyleSheet.create({
+  tabs: { flexDirection: 'row', gap: 18, borderBottomWidth: 1, marginBottom: 6 },
+  tab: { height: 34, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },
+  kv: { flexDirection: 'row', paddingVertical: 5, borderBottomWidth: 1 },
+});
