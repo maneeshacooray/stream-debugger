@@ -1,0 +1,301 @@
+import React, { memo, useMemo, useRef, useState } from 'react';
+import { LayoutChangeEvent, PanResponder, Pressable, StyleSheet, View } from 'react-native';
+
+import { useSession } from '@/features/session/store';
+import type { Sample, SegmentLoad, Stall, Variant } from '@/features/session/types';
+
+import { fmtClock, mono, type Tokens } from './tokens';
+import { Text } from './Text';
+
+// Perfetto-style track view: one shared time axis, a label column on the
+// left, and plain rectangles for every mark. Built from Views only, so it
+// needs no chart or SVG dependency and renders the same on web and native.
+
+export type Range = [number, number];
+export type Zoom = 30 | 120 | 'all';
+
+const LABEL_W = 112;
+
+interface Props {
+  tk: Tokens;
+  zoom: Zoom;
+  onZoom: (z: Zoom) => void;
+  selection: Range | null;
+  onSelect: (r: Range | null) => void;
+  compact?: boolean;
+}
+
+function useWindow(zoom: Zoom, samples: Sample[]): Range {
+  const end = samples.length ? samples[samples.length - 1].t : 0;
+  if (zoom === 'all') return [0, Math.max(end, 10)];
+  return [Math.max(0, end - zoom), Math.max(end, zoom)];
+}
+
+export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, onSelect, compact }: Props) {
+  const samples = useSession((s) => s.samples);
+  const segments = useSession((s) => s.segments);
+  const stalls = useSession((s) => s.stalls);
+  const variants = useSession((s) => s.variants);
+  const [width, setWidth] = useState(0);
+  const [t0, t1] = useWindow(zoom, samples);
+  const span = Math.max(1, t1 - t0);
+  const x = (t: number) => ((t - t0) / span) * width;
+
+  // Drag across the tracks to select a range; tap selects 10 s around the tap.
+  const dragFrom = useRef<number | null>(null);
+  const [drag, setDrag] = useState<Range | null>(null);
+  const toT = (px: number) => t0 + (Math.max(0, Math.min(width, px)) / Math.max(1, width)) * span;
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 4,
+        onPanResponderGrant: (e) => {
+          dragFrom.current = toT(e.nativeEvent.locationX);
+        },
+        onPanResponderMove: (e) => {
+          if (dragFrom.current === null) return;
+          const a = dragFrom.current;
+          const b = toT(e.nativeEvent.locationX);
+          setDrag(a < b ? [a, b] : [b, a]);
+        },
+        onPanResponderRelease: (_e, g) => {
+          const a = dragFrom.current;
+          dragFrom.current = null;
+          setDrag(null);
+          if (a === null) return;
+          if (Math.abs(g.dx) < 4) onSelect([a - 5, a + 5]);
+          else {
+            const b = a + (g.dx / Math.max(1, width)) * span;
+            onSelect(a < b ? [a, b] : [b, a]);
+          }
+        },
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [t0, span, width, onSelect],
+  );
+
+  const shown = drag ?? selection;
+  const onLayout = (e: LayoutChangeEvent) => setWidth(Math.max(0, e.nativeEvent.layout.width - LABEL_W));
+
+  const zoomBtn = (z: Zoom, label: string) => (
+    <Pressable key={label} onPress={() => onZoom(z)} accessibilityRole="button" accessibilityState={{ selected: zoom === z }} hitSlop={8}>
+      <Text style={[{ fontSize: 13, color: zoom === z ? tk.text : tk.text2 }, zoom === z && { textDecorationLine: 'underline' }]}>{label}</Text>
+    </Pressable>
+  );
+
+  return (
+    <View onLayout={onLayout}>
+      <View style={[styles.toolbar, { borderBottomColor: tk.lineSoft }]}>
+        <Text style={{ color: tk.text, fontWeight: '500', fontSize: 13 }}>Timeline</Text>
+        {zoomBtn(30, '30 s')}
+        {zoomBtn(120, '2 min')}
+        {zoomBtn('all', 'All')}
+        {selection && (
+          <Pressable onPress={() => onSelect(null)} style={{ marginLeft: 'auto' }} accessibilityRole="button">
+            <Text style={{ color: tk.text2, fontSize: 13 }}>Clear selection</Text>
+          </Pressable>
+        )}
+      </View>
+
+      <Ruler tk={tk} t0={t0} t1={t1} width={width} />
+
+      <View style={{ position: 'relative' }}>
+        <Track tk={tk} label="Variant" height={compact ? 22 : 28}>
+          <VariantMarks tk={tk} samples={samples} variants={variants} x={x} t0={t0} t1={t1} />
+        </Track>
+        <Track tk={tk} label="Bitrate" sub={segments.length ? 'per segment' : 'estimated'} height={compact ? 44 : 56}>
+          <BitrateMarks tk={tk} samples={samples} segments={segments} variants={variants} x={x} t0={t0} t1={t1} h={compact ? 44 : 56} />
+        </Track>
+        <Track tk={tk} label="Buffer" sub="seconds ahead" height={compact ? 34 : 44}>
+          <BufferMarks tk={tk} samples={samples} x={x} t0={t0} t1={t1} h={compact ? 34 : 44} width={width} />
+        </Track>
+        <Track tk={tk} label="Segments" height={24}>
+          {segments.length === 0 ? (
+            <Text style={{ color: tk.text3, fontSize: 11, paddingTop: 5 }}>No per-request timing on this platform; see Bitrate for an estimate</Text>
+          ) : (
+            <SegmentMarks tk={tk} segments={segments} x={x} t0={t0} t1={t1} />
+          )}
+        </Track>
+        <Track tk={tk} label="Stalls" height={22}>
+          <StallMarks tk={tk} stalls={stalls} x={x} t0={t0} t1={t1} now={t1} />
+        </Track>
+
+        {/* touch layer over the plot area */}
+        <View {...pan.panHandlers} style={[StyleSheet.absoluteFill, { left: LABEL_W }]} />
+
+        {shown && shown[1] > t0 && shown[0] < t1 && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: LABEL_W + Math.max(0, x(shown[0])),
+              width: Math.max(2, Math.min(width, x(shown[1])) - Math.max(0, x(shown[0]))),
+              backgroundColor: tk.selectFill,
+              borderLeftWidth: 1,
+              borderRightWidth: 1,
+              borderColor: tk.select,
+              borderStyle: 'dashed',
+            }}
+          />
+        )}
+      </View>
+    </View>
+  );
+});
+
+function Track({ tk, label, sub, height, children }: { tk: Tokens; label: string; sub?: string; height: number; children: React.ReactNode }) {
+  return (
+    <View style={[styles.track, { borderTopColor: tk.lineSoft, minHeight: height }]}>
+      <View style={{ width: LABEL_W, paddingHorizontal: 12, paddingVertical: 5 }}>
+        <Text style={{ color: tk.text2, fontSize: 13 }}>{label}</Text>
+        {sub ? <Text style={{ color: tk.text3, fontSize: 11, fontFamily: mono }}>{sub}</Text> : null}
+      </View>
+      <View style={{ flex: 1, height, overflow: 'hidden' }}>{children}</View>
+    </View>
+  );
+}
+
+function Ruler({ tk, t0, t1, width }: { tk: Tokens; t0: number; t1: number; width: number }) {
+  const ticks = 6;
+  return (
+    <View style={{ flexDirection: 'row', height: 22 }}>
+      <View style={{ width: LABEL_W }} />
+      <View style={{ flex: 1, borderBottomWidth: 1, borderBottomColor: tk.line }}>
+        {Array.from({ length: ticks + 1 }, (_, i) => {
+          const left = (i / ticks) * width;
+          return (
+            <View key={i} style={{ position: 'absolute', left, bottom: 0, height: 22, borderLeftWidth: 1, borderLeftColor: tk.line, paddingLeft: 4 }}>
+              {i < ticks && <Text style={{ fontFamily: mono, fontSize: 11, color: tk.text3 }}>{fmtClock(t0 + ((t1 - t0) * i) / ticks)}</Text>}
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+type MarkProps = { tk: Tokens; x: (t: number) => number; t0: number; t1: number };
+
+function rung(tk: Tokens, variant: number | null, count: number): string {
+  if (variant === null || count <= 1) return tk.variant[1];
+  const r = variant / (count - 1);
+  return r < 0.34 ? tk.variant[0] : r < 0.67 ? tk.variant[1] : tk.variant[2];
+}
+
+function VariantMarks({ tk, samples, variants, x, t0, t1 }: MarkProps & { samples: Sample[]; variants: Variant[] }) {
+  const runs: { a: number; b: number; v: number | null }[] = [];
+  for (const s of samples) {
+    if (s.t < t0 - 1) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.v === s.variant) last.b = s.t;
+    else {
+      if (last) last.b = s.t;
+      runs.push({ a: s.t, b: s.t, v: s.variant });
+    }
+  }
+  return (
+    <>
+      {runs.map((r, i) => {
+        const left = Math.max(0, x(r.a));
+        const w = Math.max(1, x(Math.min(r.b, t1)) - left);
+        const v = r.v !== null ? variants[r.v] : undefined;
+        return (
+          <View key={i} style={{ position: 'absolute', left, width: w, top: 5, bottom: 5, backgroundColor: rung(tk, r.v, variants.length), justifyContent: 'center' }}>
+            {w > 40 && v?.height ? <Text style={{ fontFamily: mono, fontSize: 10, color: tk.isDark ? tk.text : tk.text, paddingLeft: 4 }}>{v.height}p</Text> : null}
+          </View>
+        );
+      })}
+    </>
+  );
+}
+
+function BitrateMarks({ tk, samples, segments, variants, x, t0, t1, h }: MarkProps & { samples: Sample[]; segments: SegmentLoad[]; variants: Variant[]; h: number }) {
+  const top = variants.reduce((m, v) => Math.max(m, v.bandwidth), 0);
+  let maxT = 0;
+  for (const s of segments) if (s.loadMs > 0) maxT = Math.max(maxT, (s.bytes * 8) / (s.loadMs / 1000));
+  const estimated = segments.length === 0;
+  if (estimated) for (const s of samples) if (s.estThroughput) maxT = Math.max(maxT, s.estThroughput);
+  const scale = Math.max(top * 1.5, maxT, 1e6);
+  const y = (bps: number) => h - 2 - (Math.min(bps, scale) / scale) * (h - 4);
+  return (
+    <>
+      {segments.map((s, i) => {
+        if (s.t + s.loadMs / 1000 < t0 || s.t > t1 || s.loadMs <= 0) return null;
+        const tp = (s.bytes * 8) / (s.loadMs / 1000);
+        const left = x(s.t);
+        const slow = s.duration > 0 && s.loadMs > s.duration * 1000;
+        return <View key={i} style={{ position: 'absolute', left, width: Math.max(2, x(s.t + s.loadMs / 1000) - left), top: y(tp), bottom: 0, backgroundColor: slow ? tk.bad : tk.barSoft }} />;
+      })}
+      {/* native: throughput estimated from buffer growth, one bar per sample */}
+      {estimated &&
+        samples.map((s, i) => {
+          if (!s.estThroughput || s.t < t0 || s.t > t1) return null;
+          const prev = samples[i - 1];
+          const left = x(prev ? prev.t : s.t - 0.5);
+          return <View key={`e${i}`} style={{ position: 'absolute', left, width: Math.max(2, x(s.t) - left), top: y(s.estThroughput), bottom: 0, backgroundColor: tk.barSoft }} />;
+        })}
+      {/* selected variant bitrate as a 1px step line */}
+      {samples.map((s, i) => {
+        const next = samples[i + 1];
+        if (!s.bitrate || s.t > t1 || (next && next.t < t0)) return null;
+        const left = Math.max(0, x(s.t));
+        const right = next ? x(next.t) : x(t1);
+        return <View key={i} style={{ position: 'absolute', left, width: Math.max(1, right - left), top: y(s.bitrate), height: 1.5, backgroundColor: tk.text }} />;
+      })}
+    </>
+  );
+}
+
+function BufferMarks({ tk, samples, x, t0, t1, h, width }: MarkProps & { samples: Sample[]; h: number; width: number }) {
+  const max = Math.max(10, ...samples.map((s) => s.buffer));
+  // One column per 3 px bucket, so a long session doesn't create thousands of Views.
+  const buckets = new Map<number, number>();
+  for (const s of samples) {
+    if (s.t < t0 || s.t > t1) continue;
+    const k = Math.floor(x(s.t) / 3);
+    buckets.set(k, Math.min(buckets.get(k) ?? Infinity, s.buffer));
+  }
+  return (
+    <>
+      {[...buckets.entries()].map(([k, b]) => (
+        <View key={k} style={{ position: 'absolute', left: k * 3, width: 3, bottom: 0, height: Math.max(1, (b / max) * (h - 4)), backgroundColor: b < 0.5 ? tk.bad : tk.bar }} />
+      ))}
+      <Text style={{ position: 'absolute', right: 4, top: 2, fontFamily: mono, fontSize: 10, color: tk.text3 }}>{Math.round(max)} s</Text>
+    </>
+  );
+}
+
+function SegmentMarks({ tk, segments, x, t0, t1 }: MarkProps & { segments: SegmentLoad[] }) {
+  return (
+    <>
+      {segments.map((s, i) => {
+        const end = s.t + s.loadMs / 1000;
+        if (end < t0 || s.t > t1) return null;
+        const left = x(s.t);
+        const slow = s.duration > 0 && s.loadMs > s.duration * 1000;
+        return <View key={i} style={{ position: 'absolute', left, width: Math.max(2, x(end) - left), top: 6, height: 12, backgroundColor: slow ? tk.bad : tk.bar }} />;
+      })}
+    </>
+  );
+}
+
+function StallMarks({ tk, stalls, x, t0, t1, now }: MarkProps & { stalls: Stall[]; now: number }) {
+  return (
+    <>
+      {stalls.map((s, i) => {
+        const end = s.end ?? now;
+        if (end < t0 || s.start > t1) return null;
+        const left = x(s.start);
+        return <View key={i} style={{ position: 'absolute', left, width: Math.max(3, x(end) - left), top: 5, height: 12, backgroundColor: tk.bad }} />;
+      })}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  toolbar: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 12, borderBottomWidth: 1 },
+  track: { flexDirection: 'row', borderTopWidth: 1 },
+});
