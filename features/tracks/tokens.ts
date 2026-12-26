@@ -1,4 +1,4 @@
-import { Platform, useColorScheme } from 'react-native';
+import { useColorScheme } from 'react-native';
 
 import { useThemeMode } from '@/config/streams';
 
@@ -72,7 +72,18 @@ export const light: Tokens = {
   video: '#0b0b0a',
 };
 
-export const mono = Platform.select({ ios: 'Menlo', android: 'monospace', default: "ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace" });
+// Geist and Geist Mono, loaded in app/_layout.tsx. Custom fonts on Android
+// ignore fontWeight, so each weight is its own family; the Text wrapper in
+// ./Text.tsx picks the right one from fontWeight.
+export const fonts = {
+  sans: 'Geist_400Regular',
+  sansMedium: 'Geist_500Medium',
+  sansSemi: 'Geist_600SemiBold',
+  mono: 'GeistMono_400Regular',
+  monoMedium: 'GeistMono_500Medium',
+  monoSemi: 'GeistMono_600SemiBold',
+};
+export const mono = fonts.mono;
 
 export const type = {
   body: 13,

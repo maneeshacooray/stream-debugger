@@ -18,6 +18,12 @@ export interface Sample {
   buffer: number; // seconds of media buffered ahead of the playhead
   bitrate: number | null; // bitrate of the variant playing now
   variant: number | null; // index into Session.variants when known
+  /**
+   * Native players don't report requests, so throughput there is estimated
+   * from how fast the buffered end grows: media seconds added × bitrate over
+   * wall time. Only set while the buffer is growing. Null on web.
+   */
+  estThroughput: number | null;
 }
 
 /** A media segment download. Only the web player (hls.js) reports these. */

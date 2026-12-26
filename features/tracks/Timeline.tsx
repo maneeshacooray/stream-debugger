@@ -1,10 +1,11 @@
 import React, { memo, useMemo, useRef, useState } from 'react';
-import { LayoutChangeEvent, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { LayoutChangeEvent, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 
 import { useSession } from '@/features/session/store';
 import type { Sample, SegmentLoad, Stall, Variant } from '@/features/session/types';
 
 import { fmtClock, mono, type Tokens } from './tokens';
+import { Text } from './Text';
 
 // Perfetto-style track view: one shared time axis, a label column on the
 // left, and plain rectangles for every mark. Built from Views only, so it
@@ -103,7 +104,7 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
         <Track tk={tk} label="Variant" height={compact ? 22 : 28}>
           <VariantMarks tk={tk} samples={samples} variants={variants} x={x} t0={t0} t1={t1} />
         </Track>
-        <Track tk={tk} label="Bitrate" sub={segments.length ? 'per segment' : 'selected'} height={compact ? 44 : 56}>
+        <Track tk={tk} label="Bitrate" sub={segments.length ? 'per segment' : 'estimated'} height={compact ? 44 : 56}>
           <BitrateMarks tk={tk} samples={samples} segments={segments} variants={variants} x={x} t0={t0} t1={t1} h={compact ? 44 : 56} />
         </Track>
         <Track tk={tk} label="Buffer" sub="seconds ahead" height={compact ? 34 : 44}>
@@ -111,7 +112,7 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
         </Track>
         <Track tk={tk} label="Segments" height={24}>
           {segments.length === 0 ? (
-            <Text style={{ color: tk.text3, fontSize: 11, paddingTop: 5 }}>Request timing needs the web player for now</Text>
+            <Text style={{ color: tk.text3, fontSize: 11, paddingTop: 5 }}>Per-request timing is web only; see Bitrate for an estimate</Text>
           ) : (
             <SegmentMarks tk={tk} segments={segments} x={x} t0={t0} t1={t1} />
           )}
@@ -215,6 +216,8 @@ function BitrateMarks({ tk, samples, segments, variants, x, t0, t1, h }: MarkPro
   const top = variants.reduce((m, v) => Math.max(m, v.bandwidth), 0);
   let maxT = 0;
   for (const s of segments) if (s.loadMs > 0) maxT = Math.max(maxT, (s.bytes * 8) / (s.loadMs / 1000));
+  const estimated = segments.length === 0;
+  if (estimated) for (const s of samples) if (s.estThroughput) maxT = Math.max(maxT, s.estThroughput);
   const scale = Math.max(top * 1.5, maxT, 1e6);
   const y = (bps: number) => h - 2 - (Math.min(bps, scale) / scale) * (h - 4);
   return (
@@ -226,6 +229,14 @@ function BitrateMarks({ tk, samples, segments, variants, x, t0, t1, h }: MarkPro
         const slow = s.loadMs > s.duration * 1000;
         return <View key={i} style={{ position: 'absolute', left, width: Math.max(2, x(s.t + s.loadMs / 1000) - left), top: y(tp), bottom: 0, backgroundColor: slow ? tk.bad : tk.barSoft }} />;
       })}
+      {/* native: throughput estimated from buffer growth, one bar per sample */}
+      {estimated &&
+        samples.map((s, i) => {
+          if (!s.estThroughput || s.t < t0 || s.t > t1) return null;
+          const prev = samples[i - 1];
+          const left = x(prev ? prev.t : s.t - 0.5);
+          return <View key={`e${i}`} style={{ position: 'absolute', left, width: Math.max(2, x(s.t) - left), top: y(s.estThroughput), bottom: 0, backgroundColor: tk.barSoft }} />;
+        })}
       {/* selected variant bitrate as a 1px step line */}
       {samples.map((s, i) => {
         const next = samples[i + 1];

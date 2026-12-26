@@ -1,10 +1,11 @@
 import React, { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useSession } from '@/features/session/store';
 
 import { propertyRows } from './PropertiesPanel';
 import { fmtBytes, fmtMbps, mono } from './tokens';
+import { Text } from './Text';
 
 // mpv-style stats drawn over the video: plain outlined text, no panel.
 // Page 1 is the numbers, page 2 is small buffer and throughput graphs.
@@ -47,10 +48,14 @@ export const StatsOverlay = memo(function StatsOverlay({ page, onPage }: { page:
         <View style={styles.block} pointerEvents="none">
           <MiniGraph label="Buffer ahead (s)" values={session.samples.slice(-120).map((s) => s.buffer)} color={AMBER} />
           <MiniGraph
-            label="Throughput per segment (Mbps)"
-            values={session.segments.slice(-60).filter((s) => s.loadMs > 0).map((s) => (s.bytes * 8) / (s.loadMs / 1000) / 1e6)}
+            label="Throughput (Mbps)"
+            values={
+              session.segments.length > 0
+                ? session.segments.slice(-60).filter((s) => s.loadMs > 0).map((s) => (s.bytes * 8) / (s.loadMs / 1000) / 1e6)
+                : session.samples.slice(-120).filter((s) => s.estThroughput).map((s) => (s.estThroughput as number) / 1e6)
+            }
             color="#ffffff"
-            note={session.segments.length === 0 ? 'Needs the web player' : fmtMbps(session.props.bitrate) + ' selected'}
+            note={`${session.segments.length === 0 ? 'estimated · ' : ''}${fmtMbps(session.props.bitrate)} selected`}
           />
         </View>
       )}
@@ -76,5 +81,5 @@ const styles = StyleSheet.create({
   block: { position: 'absolute', left: 20, top: 16, maxWidth: 560 },
   pages: { position: 'absolute', right: 20, top: 16, flexDirection: 'row', gap: 14 },
   t: { color: '#fff', fontFamily: mono, fontSize: 14, lineHeight: 20, ...shadow },
-  k: { fontWeight: '600' },
+  k: { fontFamily: mono, fontWeight: '600' },
 });

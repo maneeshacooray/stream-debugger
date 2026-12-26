@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type StreamConfig, useStreamConfig } from '@/config/streams';
@@ -14,6 +14,7 @@ import { EventList, PropertiesPanel, PropertiesTable } from '@/features/tracks/P
 import { SelectionTable } from '@/features/tracks/SelectionTable';
 import { type Range, Timeline, type Zoom } from '@/features/tracks/Timeline';
 import { mono, type Tokens, useTokens } from '@/features/tracks/tokens';
+import { Text } from '@/features/tracks/Text';
 
 // Tracks screen: DevTools-style properties next to the player, a
 // Perfetto-style timeline under it, and the requests in the selected range.

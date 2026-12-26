@@ -1,10 +1,11 @@
 import React, { memo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { useSession } from '@/features/session/store';
 
 import type { Range } from './Timeline';
 import { fmtBytes, fmtClock, mono, type Tokens } from './tokens';
+import { Text } from './Text';
 
 // Segment requests inside the selected range, one row each. A request that
 // took longer than the media it carried is marked in red: that's the row
@@ -46,7 +47,7 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
       </View>
       {rows.length === 0 ? (
         <Text style={{ color: tk.text3, fontSize: 13, paddingVertical: 8 }}>
-          {segments.length === 0 ? 'No segment requests recorded. Request timing comes from hls.js, so it shows on the web build.' : 'No requests in this range.'}
+          {segments.length === 0 ? 'No segment requests recorded. Per-request timing comes from hls.js on the web build; on Android and iOS the timeline shows throughput estimated from buffer growth.' : 'No requests in this range.'}
         </Text>
       ) : (
         <ScrollView horizontal contentContainerStyle={{ minWidth: '100%' }}>

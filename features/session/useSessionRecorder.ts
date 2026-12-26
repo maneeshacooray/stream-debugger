@@ -35,6 +35,8 @@ export function useSessionRecorder(player: any, url: string) {
     let startupLogged = false;
     let lastVariant: number | null = null;
     let cancelled = false;
+    let prevBuffered: { at: number; end: number } | null = null;
+    const nativeEstimate = Platform.OS !== 'web';
 
     s.log('load', `Load ${url}`);
     s.setProps({ engine: Platform.OS === 'web' ? (player.engine ?? 'web') : `expo-video · ${Platform.OS === 'ios' ? 'AVPlayer' : 'ExoPlayer'}` });
@@ -114,12 +116,21 @@ export function useSessionRecorder(player: any, url: string) {
 
     on('timeUpdate', ({ currentTime, bufferedPosition }: { currentTime: number; bufferedPosition: number }) => {
       const props = s.get().props;
+      const now = Date.now();
+      let estThroughput: number | null = null;
+      if (nativeEstimate && prevBuffered && props.bitrate) {
+        const added = (bufferedPosition ?? 0) - prevBuffered.end;
+        const dt = (now - prevBuffered.at) / 1000;
+        if (added > 0 && dt > 0.1) estThroughput = (added * props.bitrate) / dt;
+      }
+      prevBuffered = { at: now, end: bufferedPosition ?? 0 };
       s.addSample({
         t: s.now(),
         mediaTime: currentTime,
         buffer: Math.max(0, (bufferedPosition ?? 0) - currentTime),
         bitrate: props.bitrate,
         variant: lastVariant,
+        estThroughput,
       });
       const q = player.playbackQuality as { dropped: number; total: number } | null | undefined;
       if (q && q.total !== props.totalFrames) s.setProps({ droppedFrames: q.dropped, totalFrames: q.total });

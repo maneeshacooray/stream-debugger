@@ -1,12 +1,13 @@
 import React, { memo, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { StreamMetadata } from '@/components/StreamMetadata';
 import { darkTheme, lightTheme } from '@/constants/appTheme';
 import { useSession } from '@/features/session/store';
 import type { Session } from '@/features/session/types';
 
-import { fmtClock, fmtMbps, mono, type Tokens } from './tokens';
+import { fmtClock, fmtMbps, fonts, mono, type Tokens } from './tokens';
+import { Text } from './Text';
 
 // DevTools Media panel layout: Properties / Events / Manifest. Events is the
 // old Logs tab, now fed by the session recorder.
@@ -71,7 +72,7 @@ export const EventList = memo(function EventList({ tk, limit }: { tk: Tokens; li
           placeholder="Filter"
           placeholderTextColor={tk.text3}
           accessibilityLabel="Filter events"
-          style={{ flex: 1, height: 28, borderWidth: 1, borderColor: tk.line, borderRadius: 6, paddingHorizontal: 8, color: tk.text, fontSize: 12.5, backgroundColor: tk.surface }}
+          style={{ flex: 1, height: 28, fontFamily: fonts.sans, borderWidth: 1, borderColor: tk.line, borderRadius: 6, paddingHorizontal: 8, color: tk.text, fontSize: 12.5, backgroundColor: tk.surface }}
         />
         <Pressable onPress={() => setErrorsOnly((v) => !v)} accessibilityRole="checkbox" accessibilityState={{ checked: errorsOnly }} hitSlop={8}>
           <Text style={{ color: errorsOnly ? tk.text : tk.text2, fontSize: 12.5 }}>
