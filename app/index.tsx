@@ -14,7 +14,7 @@ import { PlayerPane } from '@/features/tracks/PlayerPane';
 import { EventList, PropertiesPanel, PropertiesTable } from '@/features/tracks/PropertiesPanel';
 import { SelectionTable } from '@/features/tracks/SelectionTable';
 import { type Range, Timeline, type Zoom } from '@/features/tracks/Timeline';
-import { mono, type Tokens, useTokens } from '@/features/tracks/tokens';
+import { inputReset, mono, type Tokens, useTokens } from '@/features/tracks/tokens';
 import { Text } from '@/features/tracks/Text';
 
 // Tracks screen: DevTools-style properties next to the player, a
@@ -275,7 +275,7 @@ function LatestProblem({ tk }: { tk: Tokens }) {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   toolbar: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderBottomWidth: 1 },
-  url: { flex: 1, minWidth: 0, height: 30, borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, fontFamily: mono, fontSize: 12 },
+  url: { ...inputReset, flex: 1, minWidth: 0, height: 32, borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, fontFamily: mono, fontSize: 12, lineHeight: 16 },
   primary: { height: 30, paddingHorizontal: 12, borderRadius: 6, justifyContent: 'center' },
   secondary: { height: 30, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, justifyContent: 'center' },
   icon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
