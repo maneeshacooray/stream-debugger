@@ -12,11 +12,19 @@ function attr(attrs: string, key: string): string | null {
   return v.startsWith('"') ? v.slice(1, -1) : v;
 }
 
-export function parseVariants(text: string): Variant[] {
+export function parseVariants(text: string, baseUrl?: string): Variant[] {
   const out: Variant[] = [];
+  let expectUri = false;
   for (const raw of text.split('\n')) {
     const line = raw.trim();
+    if (expectUri && line && !line.startsWith('#')) {
+      expectUri = false;
+      const last = out[out.length - 1];
+      if (last) last.uri = resolveUrl(line, baseUrl);
+      continue;
+    }
     if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+    expectUri = true;
     const attrs = line.slice('#EXT-X-STREAM-INF:'.length);
     const bw = Number(attr(attrs, 'BANDWIDTH'));
     const res = attr(attrs, 'RESOLUTION');
@@ -40,6 +48,17 @@ export function parseVariants(text: string): Variant[] {
     });
   }
   return out;
+}
+
+// Manual resolution: React Native's URL polyfill doesn't support relative
+// resolution on every platform.
+export function resolveUrl(uri: string, base?: string): string {
+  if (!base || /^[a-z]+:\/\//i.test(uri)) return uri;
+  const origin = /^[a-z]+:\/\/[^/]+/i.exec(base)?.[0] ?? '';
+  if (uri.startsWith('//')) return (/^[a-z]+:/i.exec(base)?.[0] ?? 'https:') + uri;
+  if (uri.startsWith('/')) return origin + uri;
+  const path = base.split(/[?#]/)[0];
+  return path.slice(0, path.lastIndexOf('/') + 1) + uri;
 }
 
 /** Variant whose bandwidth is closest to the given bitrate. */

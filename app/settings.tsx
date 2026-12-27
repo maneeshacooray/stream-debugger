@@ -10,7 +10,7 @@ import { MAX_MULTI_VIEW_STREAMS, type StreamConfig, useStreamConfig } from '@/co
 import { ABOUT } from '@/constants/about';
 import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
 import { Text } from '@/features/tracks/Text';
-import { fonts, mono, type Tokens, useTokens } from '@/features/tracks/tokens';
+import { fonts, inputReset, mono, type Tokens, useTokens } from '@/features/tracks/tokens';
 
 // Settings in the Tracks style: one column, plain section headings,
 // hairline rows, text buttons. No cards, badges or floating buttons.
@@ -135,6 +135,11 @@ export default function Settings() {
         </View>
       </Section>
 
+      <Section tk={tk} title="Debugging">
+        <Toggle tk={tk} label="Send CMCD with requests (web)" value={!!settings.cmcd} onChange={(v) => cfg.setCmcd(v)} />
+        <Muted tk={tk}>Adds a CMCD query parameter to every playlist and segment request so you can inspect it per request. Some signed URLs reject extra parameters. Applies from the next stream you load.</Muted>
+      </Section>
+
       <Section tk={tk} title="Data">
         <Row tk={tk} label="Export streams and settings" onPress={async () => {
           try {
@@ -253,7 +258,7 @@ function Field({ tk, label, value, onChangeText, placeholder, monoFont, multilin
         style={[
           styles.input,
           { borderColor: tk.line, backgroundColor: tk.surface, color: tk.text, fontFamily: monoFont ? fonts.mono : fonts.sans },
-          multiline && { minHeight: 140, textAlignVertical: 'top', paddingVertical: 8 },
+          multiline && { height: undefined, minHeight: 140, textAlignVertical: 'top', paddingVertical: 8, lineHeight: 16 },
         ]}
       />
     </View>
@@ -373,7 +378,7 @@ const styles = StyleSheet.create({
   toolbar: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, borderBottomWidth: 1 },
   icon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1 },
-  input: { height: 36, borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, fontSize: 14 },
+  input: { ...inputReset, height: 38, borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, fontSize: 14, lineHeight: 18 },
   primary: { height: 32, paddingHorizontal: 14, borderRadius: 6, justifyContent: 'center' },
   secondary: { height: 32, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: 'center' },
 });

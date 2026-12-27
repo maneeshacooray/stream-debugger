@@ -96,6 +96,8 @@ export interface StreamSettings {
   multiViewStreamIds: string[];
   maxMultiViewStreams: number;
   themeMode: 'system' | 'light' | 'dark';
+  /** Send CMCD (Common Media Client Data) with segment requests on web. Off by default: it adds a query parameter that signed URLs can reject. */
+  cmcd?: boolean;
 }
 
 /** Max streams allowed in multi-view mode (performance and layout). */
@@ -372,6 +374,11 @@ class StreamStorage {
     await this._saveSettings();
   }
 
+  async setCmcd(enabled: boolean): Promise<void> {
+    this.settings.cmcd = enabled;
+    await this._saveSettings();
+  }
+
   async toggleFavorite(id: string): Promise<boolean> {
     const stream = this.getStreamById(id);
     if (!stream) return false;
@@ -529,6 +536,7 @@ export function useStreamConfig() {
             prev.defaultStreamId === nextSettings.defaultStreamId &&
             prev.maxMultiViewStreams === nextSettings.maxMultiViewStreams &&
             prev.themeMode === nextSettings.themeMode &&
+            prev.cmcd === nextSettings.cmcd &&
             prev.multiViewStreamIds.length === nextSettings.multiViewStreamIds.length &&
             prev.multiViewStreamIds.every((id, i) => id === nextSettings.multiViewStreamIds[i])
           ) {
@@ -624,6 +632,10 @@ export function useStreamConfig() {
     []
   );
 
+  const setCmcd = useCallback(async (enabled: boolean) => {
+    await streamStorage.setCmcd(enabled);
+  }, []);
+
   // Getters - depend on streams/settings state to return fresh data after updates
   const getDefaultStream = useCallback(() => {
     return streamStorage.getDefaultStream();
@@ -673,6 +685,7 @@ export function useStreamConfig() {
     setMultiViewStreams,
     setMaxMultiViewStreams,
     setThemeMode,
+    setCmcd,
     // Getters
     getDefaultStream,
     getFavoriteStreams,
@@ -697,6 +710,7 @@ export function useStreamConfig() {
     setMultiViewStreams,
     setMaxMultiViewStreams,
     setThemeMode,
+    setCmcd,
     getDefaultStream,
     getFavoriteStreams,
     getMultiViewStreams,

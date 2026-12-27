@@ -85,6 +85,17 @@ export const fonts = {
 };
 export const mono = fonts.mono;
 
+/**
+ * Base style for single-line TextInputs in a fixed-height box. Android adds
+ * its own vertical padding and font padding, which clips the glyphs top and
+ * bottom (seen with Geist Mono in the URL bar); zero them and centre the text.
+ */
+export const inputReset = {
+  paddingVertical: 0,
+  includeFontPadding: false,
+  textAlignVertical: 'center',
+} as const;
+
 export const type = {
   body: 13,
   small: 12,

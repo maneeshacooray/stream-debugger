@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react';
 
-import type { EventKind, PlayerProps, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
+import { Platform } from 'react-native';
+
+import type { EventKind, Marker, PlayerProps, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
 
 // One store for the whole playback session. Recorders push into it, the
 // screen reads from it through useSession(). Lists are capped so a long
@@ -23,6 +25,7 @@ const emptyProps = (): PlayerProps => ({
   startupMs: null,
   droppedFrames: null,
   totalFrames: null,
+  cmcd: false,
 });
 
 function push<T>(list: T[], item: T, max: number): T[] {
@@ -40,6 +43,7 @@ class SessionStore {
     segments: [],
     stalls: [],
     events: [],
+    markers: [],
     props: emptyProps(),
   };
   private listeners = new Set<() => void>();
@@ -86,8 +90,18 @@ class SessionStore {
       segments: [],
       stalls: [],
       events: [],
+      markers: [],
       props: emptyProps(),
     });
+  }
+
+  /** Add markers not seen before (playlists repeat them on every refresh). */
+  addMarkers(markers: Marker[]) {
+    const known = new Set(this.session.markers.map((m) => m.id));
+    const fresh = markers.filter((m) => !known.has(m.id));
+    if (fresh.length === 0) return;
+    this.set({ markers: [...this.session.markers, ...fresh].slice(-500) });
+    for (const m of fresh) this.log('marker', `${m.label}${m.duration ? ` · ${m.duration.toFixed(1)} s` : ''}`);
   }
 
   setVariants(variants: Variant[]) {
@@ -127,8 +141,21 @@ class SessionStore {
     this.set({ events: push(this.session.events, ev, MAX_EVENTS) });
   }
 
-  toJSON() {
-    return JSON.stringify({ format: 'stream-debugger-session', version: 1, ...this.session }, null, 2);
+  /** Session export. `meta` says where it was recorded, for bug reports. */
+  toJSON(meta: Record<string, unknown> = {}) {
+    return JSON.stringify(
+      {
+        format: 'stream-debugger-session',
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        platform: Platform.OS,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+        ...meta,
+        ...this.session,
+      },
+      null,
+      2,
+    );
   }
 }
 
