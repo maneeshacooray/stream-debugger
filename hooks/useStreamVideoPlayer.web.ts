@@ -1,5 +1,9 @@
-import Hls from 'hls.js';
+import Hls, { type LevelDetails } from 'hls.js';
 import { useMemo } from 'react';
+
+import { streamStorage } from '@/config/streams';
+import { cueMarker, markerFromDateRange, splitCmcdUrl } from '@/features/session/markers';
+import type { Marker } from '@/features/session/types';
 
 // ============================================================================
 // Web video player backed by hls.js
@@ -56,6 +60,9 @@ export class WebStreamVideoPlayer {
    * during high-frequency player update paths (like 500ms timeUpdate ticks).
    */
   private _cachedVideoTrack: StreamVideoTrack | null | undefined = undefined;
+  private cmcdSent = new Map<string, Record<string, string | true>>();
+  /** True when this load sends CMCD (Settings › CMCD). */
+  cmcdEnabled = false;
   private _cachedAudioTrack: StreamAudioTrack | null | undefined = undefined;
 
   constructor(source: string | null) {
@@ -324,7 +331,7 @@ export class WebStreamVideoPlayer {
     if (!this.video) return;
     this.emit('timeUpdate', {
       currentTime: this.currentTime,
-      currentLiveTimestamp: null,
+      currentLiveTimestamp: this.hls?.playingDate ? this.hls.playingDate.getTime() : null,
       currentOffsetFromLive: this.isLive ? this.computeLiveOffset() : null,
       bufferedPosition: this.bufferedPosition,
     });
@@ -377,8 +384,30 @@ export class WebStreamVideoPlayer {
     const hasNativeHlsSupport = video.canPlayType('application/vnd.apple.mpegurl') !== '';
 
     if (looksLikeHls && !hasNativeHlsSupport && Hls.isSupported()) {
-      const hls = new Hls();
+      // CMCD is opt-in (Settings): it adds a CMCD query parameter to every
+      // request. A thin loader subclass records the final URL of each
+      // request, so the requests table can show exactly what was sent.
+      const cmcdOn = streamStorage.isInitialized() && !!streamStorage.getSettings().cmcd;
+      const sent = this.cmcdSent;
+      sent.clear();
+      const Base = Hls.DefaultConfig.loader;
+      class RecordingLoader extends (Base as any) {
+        load(context: { url: string }, config: unknown, callbacks: unknown) {
+          const { url, cmcd } = splitCmcdUrl(context.url);
+          if (cmcd) {
+            sent.set(url, cmcd);
+            if (sent.size > 500) sent.delete(sent.keys().next().value as string);
+          }
+          (super.load as any)(context, config, callbacks);
+        }
+      }
+      const hls = new Hls(
+        cmcdOn
+          ? { cmcd: { sessionId: `sd-${Date.now().toString(36)}`, contentId: this.uri.slice(0, 64) }, loader: RecordingLoader as unknown as typeof Base }
+          : {},
+      );
       this.hls = hls;
+      this.cmcdEnabled = cmcdOn;
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (data.fatal) {
@@ -406,6 +435,7 @@ export class WebStreamVideoPlayer {
           ttfbMs: Math.max(0, st.loading.first - st.loading.start),
           loadMs: Math.max(0, st.loading.end - st.loading.start),
           duration: frag.duration,
+          cmcd: this.cmcdSent.get(splitCmcdUrl(frag.url).url) ?? null,
           // Convert from performance.now() to epoch ms so the recorder can
           // place the request on the session clock.
           startedAt: Date.now() - (performance.now() - st.loading.start),
@@ -415,6 +445,26 @@ export class WebStreamVideoPlayer {
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
         this._cachedAudioTrack = undefined;
       });
+
+      // Ad breaks and timed metadata from each media playlist load.
+      const onDetails = (details: LevelDetails) => {
+        const markers: Marker[] = [];
+        for (const dr of Object.values(details.dateRanges)) {
+          if (!dr) continue;
+          const attrs: Record<string, string> = {};
+          for (const [k, v] of Object.entries(dr.attr)) if (typeof v === 'string') attrs[k] = v;
+          const start = dr.startTime;
+          markers.push(markerFromDateRange(attrs, Number.isFinite(start) ? start : null));
+        }
+        for (const frag of details.fragments) {
+          for (const [tag, value] of frag.tagList) {
+            const m = cueMarker(tag, value, Number(frag.sn), frag.start, frag.programDateTime ?? null);
+            if (m) markers.push(m);
+          }
+        }
+        if (markers.length) this.emit('markers', { markers });
+      };
+      hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => onDetails(data.details));
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         this._cachedVideoTrack = undefined;

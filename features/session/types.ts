@@ -9,6 +9,8 @@ export interface Variant {
   height: number | null;
   codecs: string | null;
   frameRate: number | null;
+  /** Media playlist URI from the master playlist, resolved. */
+  uri?: string;
 }
 
 /** One periodic sample, taken on every player timeUpdate (about 2 Hz). */
@@ -24,6 +26,10 @@ export interface Sample {
    * wall time. Only set while the buffer is growing. Null on web.
    */
   estThroughput: number | null;
+  /** Seconds behind the live edge (live streams only). */
+  latency: number | null;
+  /** Program date-time of the playhead, epoch ms, when the stream has EXT-X-PROGRAM-DATE-TIME. */
+  liveTs: number | null;
 }
 
 /** A media segment download. Only the web player (hls.js) reports these. */
@@ -36,6 +42,22 @@ export interface SegmentLoad {
   ttfbMs: number | null; // null where the player doesn't report first byte (Android)
   loadMs: number; // request start to last byte
   duration: number; // media duration of the segment, seconds
+  /** CMCD keys sent with this request (web, when CMCD is on in settings). */
+  cmcd?: Record<string, string | true> | null;
+}
+
+export type MarkerKind = 'interstitial' | 'scte35-out' | 'scte35-in' | 'scte35-cmd' | 'cue-out' | 'cue-in' | 'daterange';
+
+/** An ad break or other timed metadata from the media playlist. */
+export interface Marker {
+  id: string;
+  kind: MarkerKind;
+  label: string;
+  /** Media time of the start, seconds, when known. */
+  mediaTime: number | null;
+  /** Program date-time of the start, epoch ms, when known. */
+  pdt: number | null;
+  duration: number | null;
 }
 
 export interface Stall {
@@ -43,7 +65,7 @@ export interface Stall {
   end: number | null; // null while still stalled
 }
 
-export type EventKind = 'load' | 'play' | 'pause' | 'status' | 'abr' | 'stall' | 'segment' | 'error' | 'manifest';
+export type EventKind = 'load' | 'play' | 'pause' | 'status' | 'abr' | 'stall' | 'segment' | 'error' | 'manifest' | 'marker';
 
 export interface SessionEvent {
   id: number;
@@ -66,6 +88,8 @@ export interface PlayerProps {
   startupMs: number | null;
   droppedFrames: number | null;
   totalFrames: number | null;
+  /** Whether this load sends CMCD with its requests. */
+  cmcd: boolean;
 }
 
 export interface Session {
@@ -76,5 +100,6 @@ export interface Session {
   segments: SegmentLoad[];
   stalls: Stall[];
   events: SessionEvent[];
+  markers: Marker[];
   props: PlayerProps;
 }

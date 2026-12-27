@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Keyboard, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View } from 'react-native';
@@ -28,7 +29,9 @@ function host(url: string) {
 }
 
 async function exportSession() {
-  const json = sessionStore.toJSON();
+  const json = sessionStore.toJSON({
+    app: { name: Constants.expoConfig?.name ?? 'Stream Debugger', version: Constants.expoConfig?.version ?? null },
+  });
   const name = `session-${new Date(sessionStore.get().startedAt).toISOString().replace(/[:.]/g, '-')}.json`;
   if (Platform.OS === 'web') {
     const blob = new Blob([json], { type: 'application/json' });

@@ -135,6 +135,11 @@ export default function Settings() {
         </View>
       </Section>
 
+      <Section tk={tk} title="Debugging">
+        <Toggle tk={tk} label="Send CMCD with requests (web)" value={!!settings.cmcd} onChange={(v) => cfg.setCmcd(v)} />
+        <Muted tk={tk}>Adds a CMCD query parameter to every playlist and segment request so you can inspect it per request. Some signed URLs reject extra parameters. Applies from the next stream you load.</Muted>
+      </Section>
+
       <Section tk={tk} title="Data">
         <Row tk={tk} label="Export streams and settings" onPress={async () => {
           try {

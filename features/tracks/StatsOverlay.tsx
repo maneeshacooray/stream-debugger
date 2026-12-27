@@ -47,6 +47,9 @@ export const StatsOverlay = memo(function StatsOverlay({ page, onPage }: { page:
       ) : (
         <View style={styles.block} pointerEvents="none">
           <MiniGraph label="Buffer ahead (s)" values={session.samples.slice(-120).map((s) => s.buffer)} color={AMBER} />
+          {session.samples.some((s) => s.latency !== null) && (
+            <MiniGraph label="Latency behind live (s)" values={session.samples.slice(-120).filter((s) => s.latency !== null).map((s) => s.latency as number)} color="#ffffff" />
+          )}
           <MiniGraph
             label="Throughput (Mbps)"
             values={

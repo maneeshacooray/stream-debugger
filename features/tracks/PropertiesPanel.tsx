@@ -32,6 +32,9 @@ export function propertyRows(s: Session): { k: string; v: string; bad?: boolean 
     { k: 'Startup', v: p.startupMs != null ? `${p.startupMs} ms` : '–' },
     { k: 'Dropped frames', v: p.totalFrames != null ? `${p.droppedFrames ?? 0} / ${p.totalFrames.toLocaleString()}` : '–', bad: !!p.droppedFrames },
     { k: 'Stalls', v: s.stalls.length ? `${s.stalls.length} · ${stalled.toFixed(2)} s total` : '0', bad: s.stalls.length > 0 },
+    ...(current?.latency != null ? [{ k: 'Live latency', v: `${current.latency.toFixed(1)} s behind live edge` }] : []),
+    ...(s.markers.length ? [{ k: 'Ad markers', v: `${s.markers.length} · ${s.markers.filter((m) => m.kind === 'scte35-out' || m.kind === 'cue-out' || m.kind === 'interstitial').length} breaks` }] : []),
+    { k: 'CMCD', v: p.cmcd ? 'on · keys per request in the requests table' : 'off · turn on in settings (web)' },
   ];
 }
 

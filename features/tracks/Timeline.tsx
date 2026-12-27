@@ -2,7 +2,7 @@ import React, { memo, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 
 import { useSession } from '@/features/session/store';
-import type { Sample, SegmentLoad, Stall, Variant } from '@/features/session/types';
+import type { Marker, Sample, SegmentLoad, Stall, Variant } from '@/features/session/types';
 
 import { fmtClock, mono, type Tokens } from './tokens';
 import { Text } from './Text';
@@ -36,6 +36,8 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
   const segments = useSession((s) => s.segments);
   const stalls = useSession((s) => s.stalls);
   const variants = useSession((s) => s.variants);
+  const markers = useSession((s) => s.markers);
+  const hasLatency = samples.some((s) => s.latency !== null);
   const [width, setWidth] = useState(0);
   const [t0, t1] = useWindow(zoom, samples);
   const span = Math.max(1, t1 - t0);
@@ -120,6 +122,16 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
         <Track tk={tk} label="Stalls" height={22}>
           <StallMarks tk={tk} stalls={stalls} x={x} t0={t0} t1={t1} now={t1} />
         </Track>
+        {hasLatency && (
+          <Track tk={tk} label="Latency" sub="s behind live" height={compact ? 34 : 40}>
+            <LatencyMarks tk={tk} samples={samples} x={x} t0={t0} t1={t1} h={compact ? 34 : 40} />
+          </Track>
+        )}
+        {markers.length > 0 && (
+          <Track tk={tk} label="Ad breaks" sub={`${markers.length} markers`} height={26}>
+            <AdMarks tk={tk} markers={markers} samples={samples} x={x} t0={t0} t1={t1} />
+          </Track>
+        )}
 
         {/* touch layer over the plot area */}
         <View {...pan.panHandlers} style={[StyleSheet.absoluteFill, { left: LABEL_W }]} />
@@ -290,6 +302,69 @@ function StallMarks({ tk, stalls, x, t0, t1, now }: MarkProps & { stalls: Stall[
         if (end < t0 || s.start > t1) return null;
         const left = x(s.start);
         return <View key={i} style={{ position: 'absolute', left, width: Math.max(3, x(end) - left), top: 5, height: 12, backgroundColor: tk.bad }} />;
+      })}
+    </>
+  );
+}
+
+function LatencyMarks({ tk, samples, x, t0, t1, h }: MarkProps & { samples: Sample[]; h: number }) {
+  let max = 4;
+  for (const s of samples) if (s.latency !== null && s.t >= t0) max = Math.max(max, s.latency);
+  const buckets = new Map<number, number>();
+  for (const s of samples) {
+    if (s.latency === null || s.t < t0 || s.t > t1) continue;
+    const k = Math.floor(x(s.t) / 3);
+    buckets.set(k, Math.max(buckets.get(k) ?? 0, s.latency));
+  }
+  const last = [...samples].reverse().find((s) => s.latency !== null);
+  return (
+    <>
+      {[...buckets.entries()].map(([k, v]) => (
+        <View key={k} style={{ position: 'absolute', left: k * 3, width: 3, bottom: 0, height: Math.max(1, (v / max) * (h - 4)), backgroundColor: tk.bar }} />
+      ))}
+      <Text style={{ position: 'absolute', right: 4, top: 2, fontFamily: mono, fontSize: 10, color: tk.text3 }}>
+        {last?.latency != null ? `${last.latency.toFixed(1)} s now · ${Math.round(max)} s max` : ''}
+      </Text>
+    </>
+  );
+}
+
+/**
+ * Session time for a marker. Markers carry a media time and/or a program
+ * date-time; place them relative to the nearest sample that has the same
+ * clock, extrapolating for markers not reached yet.
+ */
+export function markerT(m: Marker, samples: Sample[]): number | null {
+  if (samples.length === 0) return null;
+  if (m.pdt !== null) {
+    let best: Sample | null = null;
+    for (const s of samples) if (s.liveTs !== null && (!best || Math.abs((s.liveTs as number) - m.pdt) < Math.abs((best.liveTs as number) - m.pdt))) best = s;
+    if (best && best.liveTs !== null) return best.t + (m.pdt - best.liveTs) / 1000;
+  }
+  if (m.mediaTime !== null) {
+    let best = samples[0];
+    for (const s of samples) if (Math.abs(s.mediaTime - m.mediaTime) < Math.abs(best.mediaTime - m.mediaTime)) best = s;
+    return best.t + (m.mediaTime - best.mediaTime);
+  }
+  return null;
+}
+
+function AdMarks({ tk, markers, samples, x, t0, t1 }: MarkProps & { markers: Marker[]; samples: Sample[] }) {
+  return (
+    <>
+      {markers.map((m) => {
+        const t = markerT(m, samples);
+        if (t === null) return null;
+        const end = t + (m.duration ?? 0);
+        if (end < t0 || t > t1) return null;
+        const left = x(t);
+        const isEnd = m.kind === 'scte35-in' || m.kind === 'cue-in';
+        const w = isEnd ? 2 : Math.max(3, x(end) - left);
+        return (
+          <View key={m.id} style={{ position: 'absolute', left, width: w, top: 5, height: 14, backgroundColor: isEnd ? tk.warn : tk.isDark ? 'rgba(224,165,75,0.35)' : 'rgba(154,91,0,0.25)', borderLeftWidth: isEnd ? 0 : 2, borderLeftColor: tk.warn, justifyContent: 'center' }}>
+            {w > 60 ? <Text numberOfLines={1} style={{ fontFamily: mono, fontSize: 10, color: tk.text, paddingLeft: 4 }}>{m.kind === 'interstitial' ? 'interstitial' : 'ad'}{m.duration ? ` ${Math.round(m.duration)} s` : ''}</Text> : null}
+          </View>
+        );
       })}
     </>
   );

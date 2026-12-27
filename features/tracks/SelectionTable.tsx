@@ -1,5 +1,5 @@
-import React, { memo } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import React, { memo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useSession } from '@/features/session/store';
 
@@ -19,7 +19,15 @@ const COLS = [
   { key: 'dl', label: 'Download', w: 1.2 },
   { key: 'dur', label: 'Duration', w: 1.1 },
   { key: 'ratio', label: 'Ratio', w: 0.9 },
+  { key: 'cmcd', label: 'CMCD', w: 1.8 },
 ] as const;
+
+// The CMCD keys worth reading at a glance; the full set shows when a row is opened.
+function cmcdSummary(c: Record<string, string | true> | null | undefined): string {
+  if (!c) return '–';
+  const pick = ['br', 'bl', 'mtp', 'ot'].filter((k) => k in c).map((k) => `${k} ${c[k] === true ? '' : c[k]}`.trim());
+  return pick.join(' · ') || `${Object.keys(c).length} keys`;
+}
 
 function fileName(url: string) {
   const clean = url.split('?')[0];
@@ -30,6 +38,8 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
   const segments = useSession((s) => s.segments);
   const variants = useSession((s) => s.variants);
   const stalls = useSession((s) => s.stalls);
+  const cmcdOn = useSession((s) => s.props.cmcd);
+  const [open, setOpen] = useState<string | null>(null);
 
   const rows = range ? segments.filter((s) => s.t + s.loadMs / 1000 >= range[0] && s.t <= range[1]) : segments.slice(-8);
   const stallsIn = range ? stalls.filter((s) => (s.end ?? Infinity) >= range[0] && s.start <= range[1]) : [];
@@ -51,7 +61,7 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
         </Text>
       ) : (
         <ScrollView horizontal contentContainerStyle={{ minWidth: '100%' }}>
-          <View style={{ flex: 1, minWidth: 560 }}>
+          <View style={{ flex: 1, minWidth: 720 }}>
             <View style={[styles.row, { borderBottomColor: tk.line }]}>
               {COLS.map((c) => (
                 <Text key={c.key} style={[styles.cell, { flex: c.w, color: tk.text3 }]}>
@@ -65,7 +75,14 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
               const v = s.variant !== null ? variants[s.variant] : undefined;
               const c = (bad?: boolean) => [styles.cell, { color: bad ? tk.bad : tk.text, fontFamily: mono }];
               return (
-                <View key={`${s.sn}-${i}`} style={[styles.row, { borderBottomColor: tk.lineSoft }]}>
+                <Pressable
+                  key={`${s.sn}-${i}`}
+                  onPress={() => setOpen(open === `${s.sn}-${i}` ? null : `${s.sn}-${i}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Details for ${fileName(s.url)}`}
+                  style={[{ borderBottomWidth: 1, borderBottomColor: tk.lineSoft }, open === `${s.sn}-${i}` && { backgroundColor: tk.surface }]}
+                >
+                <View style={styles.row}>
                   <Text numberOfLines={1} style={[c(slow), { flex: COLS[0].w }]}>{fileName(s.url)}</Text>
                   <Text style={[c(), { flex: COLS[1].w }]}>{v?.height ? `${v.height}p` : (s.variant ?? '–')}</Text>
                   <Text style={[c(), { flex: COLS[2].w }]}>{fmtBytes(s.bytes)}</Text>
@@ -73,7 +90,21 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
                   <Text style={[c(slow), { flex: COLS[4].w }]}>{(s.loadMs / 1000).toFixed(2)} s</Text>
                   <Text style={[c(), { flex: COLS[5].w }]}>{s.duration.toFixed(2)} s</Text>
                   <Text style={[c(slow), { flex: COLS[6].w }]}>{ratio.toFixed(2)}</Text>
+                  <Text numberOfLines={1} style={[c(), { flex: COLS[7].w, color: s.cmcd ? tk.text : tk.text3 }]}>{cmcdOn || s.cmcd ? cmcdSummary(s.cmcd) : 'off'}</Text>
                 </View>
+                {open === `${s.sn}-${i}` && (
+                  <View style={{ paddingBottom: 8, gap: 2 }}>
+                    <Text selectable style={{ fontFamily: mono, fontSize: 11.5, color: tk.text2 }}>{s.url}</Text>
+                    {s.cmcd ? (
+                      <Text selectable style={{ fontFamily: mono, fontSize: 11.5, color: tk.text }}>
+                        {Object.entries(s.cmcd).map(([k, v]) => (v === true ? k : `${k}=${v}`)).join('  ')}
+                      </Text>
+                    ) : (
+                      <Text style={{ fontSize: 12, color: tk.text3 }}>No CMCD on this request{cmcdOn ? '' : '. Turn CMCD on in settings (web only).'}</Text>
+                    )}
+                  </View>
+                )}
+                </Pressable>
               );
             })}
           </View>

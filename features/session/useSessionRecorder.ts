@@ -3,7 +3,8 @@ import { Platform } from 'react-native';
 
 import { fetchHLSManifest } from '@/config/streams';
 
-import { matchVariant, parseVariants } from './manifest';
+import { matchVariant, parseVariants, resolveUrl } from './manifest';
+import { parseMediaPlaylistMarkers } from './markers';
 import { sessionStore } from './store';
 
 type Sub = { remove: () => void } | undefined;
@@ -41,21 +42,53 @@ export function useSessionRecorder(player: any, url: string) {
     s.log('load', `Load ${url}`);
     s.setProps({ engine: Platform.OS === 'web' ? (player.engine ?? 'web') : `expo-video · ${Platform.OS === 'ios' ? 'AVPlayer' : 'ExoPlayer'}` });
 
+
     // Master playlist: variant ladder. Works on every platform because it's
     // a plain fetch; hls.js also reports levels on web (handled below).
     fetchHLSManifest(url)
       .then((res) => {
         if (cancelled) return;
         s.log('manifest', `GET ${url} → ${res.status}`, res.ok ? 'info' : 'warn');
-        const variants = parseVariants(res.text);
+        const variants = parseVariants(res.text, url);
         if (variants.length > 0 && s.get().variants.length === 0) {
           s.setVariants(variants);
           s.log('manifest', `${variants.length} variants, ${mbps(variants[variants.length - 1]?.bandwidth)} top`);
+        }
+        // Native players don't expose the playlists they load, so read ad
+        // markers from a media playlist ourselves (web gets them from hls.js).
+        if (Platform.OS !== 'web') {
+          const media = variants.length ? variants[0].uri : url;
+          if (media) watchMarkers(resolveUrl(media, url), res.text.includes('#EXTINF') ? res.text : null);
         }
       })
       .catch((e: unknown) => {
         if (!cancelled) s.log('error', `Manifest fetch failed: ${e instanceof Error ? e.message : String(e)}`, 'error');
       });
+
+    // Poll a media playlist for markers: once for VOD, every target duration
+    // (6 s at most) while live.
+    let markerTimer: ReturnType<typeof setTimeout> | null = null;
+    const watchMarkers = (mediaUrl: string, firstText: string | null) => {
+      const handle = (text: string) => {
+        const found = parseMediaPlaylistMarkers(text);
+        if (found.length) s.addMarkers(found);
+        const live = !text.includes('#EXT-X-ENDLIST');
+        if (live && !cancelled) {
+          const td = Number(/#EXT-X-TARGETDURATION:(\d+(?:\.\d+)?)/.exec(text)?.[1]) || 6;
+          markerTimer = setTimeout(poll, Math.min(6, td) * 1000);
+        }
+      };
+      const poll = () => {
+        fetch(mediaUrl)
+          .then((r) => r.text())
+          .then((t) => !cancelled && handle(t))
+          .catch(() => {
+            // a failed refresh is retried on the next tick for live, ignored for VOD
+          });
+      };
+      if (firstText) handle(firstText);
+      else poll();
+    };
 
     player.loop = false;
     player.timeUpdateEventInterval = 0.5;
@@ -112,9 +145,11 @@ export function useSessionRecorder(player: any, url: string) {
 
     on('sourceLoad', ({ duration }: { duration: number }) => {
       s.setProps({ duration: Number.isFinite(duration) && duration > 0 ? duration : null, isLive: !Number.isFinite(duration) || !!player.isLive });
+      // The web player only knows its engine and CMCD state once hls.js is attached.
+      if (Platform.OS === 'web') s.setProps({ engine: player.engine || 'web', cmcd: !!player.cmcdEnabled });
     });
 
-    on('timeUpdate', ({ currentTime, bufferedPosition }: { currentTime: number; bufferedPosition: number }) => {
+    on('timeUpdate', ({ currentTime, bufferedPosition, currentOffsetFromLive, currentLiveTimestamp }: { currentTime: number; bufferedPosition: number; currentOffsetFromLive?: number | null; currentLiveTimestamp?: number | null }) => {
       const props = s.get().props;
       const now = Date.now();
       let estThroughput: number | null = null;
@@ -131,6 +166,8 @@ export function useSessionRecorder(player: any, url: string) {
         bitrate: props.bitrate,
         variant: lastVariant,
         estThroughput,
+        latency: typeof currentOffsetFromLive === 'number' && Number.isFinite(currentOffsetFromLive) ? currentOffsetFromLive : null,
+        liveTs: typeof currentLiveTimestamp === 'number' && Number.isFinite(currentLiveTimestamp) ? currentLiveTimestamp : null,
       });
       const q = player.playbackQuality as { dropped: number; total: number } | null | undefined;
       if (q && q.total !== props.totalFrames) s.setProps({ droppedFrames: q.dropped, totalFrames: q.total });
@@ -151,9 +188,9 @@ export function useSessionRecorder(player: any, url: string) {
       }
     });
 
-    on('segmentLoaded', (d: { sn: number | string; url: string; level: number; bytes: number; ttfbMs: number; loadMs: number; duration: number; startedAt: number }) => {
+    on('segmentLoaded', (d: { sn: number | string; url: string; level: number; bytes: number; ttfbMs: number; loadMs: number; duration: number; startedAt: number; cmcd?: Record<string, string | true> | null }) => {
       const t = (d.startedAt - s.get().startedAt) / 1000;
-      s.addSegment({ t, sn: d.sn, url: d.url, variant: d.level, bytes: d.bytes, ttfbMs: d.ttfbMs, loadMs: d.loadMs, duration: d.duration });
+      s.addSegment({ t, sn: d.sn, url: d.url, variant: d.level, bytes: d.bytes, ttfbMs: d.ttfbMs, loadMs: d.loadMs, duration: d.duration, cmcd: d.cmcd ?? null });
       if (d.loadMs > d.duration * 1000) {
         s.log('segment', `Segment ${d.sn} took ${(d.loadMs / 1000).toFixed(2)} s for ${d.duration.toFixed(2)} s of media`, 'warn');
       }
@@ -180,6 +217,8 @@ export function useSessionRecorder(player: any, url: string) {
       }
     });
 
+    on('markers', ({ markers }: { markers: import('./types').Marker[] }) => s.addMarkers(markers));
+
     on('hlsError', ({ fatal, details }: { fatal: boolean; details: string }) => {
       s.log('error', `${fatal ? 'Fatal' : 'Recoverable'}: ${details}`, fatal ? 'error' : 'warn');
     });
@@ -195,6 +234,7 @@ export function useSessionRecorder(player: any, url: string) {
     return () => {
       cancelled = true;
       clearTimeout(playTimer);
+      if (markerTimer) clearTimeout(markerTimer);
       subs.forEach((x) => x?.remove());
       try {
         player.pause();
