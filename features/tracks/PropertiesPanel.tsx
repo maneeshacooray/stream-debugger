@@ -4,7 +4,8 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native
 import { StreamMetadata } from '@/components/StreamMetadata';
 import { darkTheme, lightTheme } from '@/constants/appTheme';
 import { useSession } from '@/features/session/store';
-import type { Session } from '@/features/session/types';
+import { VARIANT_MEDIA_LABEL, variantMedia } from '@/features/session/manifest';
+import type { Session, Variant } from '@/features/session/types';
 
 import { fmtClock, fmtMbps, fonts, inputReset, mono, type Tokens } from './tokens';
 import { Text } from './Text';
@@ -14,6 +15,24 @@ import { Text } from './Text';
 
 export type PanelTab = 'properties' | 'events' | 'manifest';
 
+function variantBadge(v: Variant): string {
+  const m = variantMedia(v.codecs, !!v.height, v.audioGroup);
+  return m === 'audio-only' || m === 'video-only' ? ` · ${VARIANT_MEDIA_LABEL[m]}` : '';
+}
+
+/** Counts of audio-only and video-only variants, when there are any. */
+function ladderNote(variants: Variant[]): string | null {
+  let audio = 0;
+  let video = 0;
+  for (const v of variants) {
+    const m = variantMedia(v.codecs, !!v.height, v.audioGroup);
+    if (m === 'audio-only') audio++;
+    else if (m === 'video-only') video++;
+  }
+  if (!audio && !video) return null;
+  return [audio ? `${audio} audio only` : null, video ? `${video} video only (no audio group)` : null].filter(Boolean).join(' · ');
+}
+
 export function propertyRows(s: Session): { k: string; v: string; bad?: boolean }[] {
   const p = s.props;
   const current = s.samples[s.samples.length - 1];
@@ -21,12 +40,17 @@ export function propertyRows(s: Session): { k: string; v: string; bad?: boolean 
   const stalled = s.stalls.reduce((sum, x) => sum + ((x.end ?? s.samples[s.samples.length - 1]?.t ?? x.start) - x.start), 0);
   const lastSegs = s.segments.slice(-5).filter((x) => x.loadMs > 0);
   const tput = lastSegs.length ? lastSegs.reduce((a, x) => a + (x.bytes * 8) / (x.loadMs / 1000), 0) / lastSegs.length : null;
+  // No per-request timing (older Android builds, or before the first segment
+  // lands): average the buffer-growth estimate over the last 10 s.
+  const recentEst = s.samples.slice(-20).filter((x) => x.estThroughput);
+  const est = recentEst.length ? recentEst.reduce((a, x) => a + (x.estThroughput as number), 0) / recentEst.length : null;
   return [
     { k: 'Engine', v: p.engine || '–' },
     { k: 'Video', v: [p.videoCodec, p.width && p.height ? `${p.width}×${p.height}` : null, p.frameRate ? `${p.frameRate} fps` : null].filter(Boolean).join(' · ') || '–' },
     { k: 'Audio', v: p.audioCodec ?? '–' },
-    { k: 'Variant', v: v ? `${v.index + 1} of ${s.variants.length} · ${fmtMbps(v.bandwidth)}` : fmtMbps(p.bitrate) },
-    { k: 'Throughput', v: tput ? `${fmtMbps(tput)} · last ${lastSegs.length} segments` : '–' },
+    { k: 'Variant', v: v ? `${v.index + 1} of ${s.variants.length} · ${fmtMbps(v.bandwidth)}${variantBadge(v)}` : fmtMbps(p.bitrate) },
+    ...(ladderNote(s.variants) ? [{ k: 'Ladder', v: ladderNote(s.variants) as string }] : []),
+    { k: 'Throughput', v: tput ? `${fmtMbps(tput)} · last ${lastSegs.length} segments` : est ? `${fmtMbps(est)} · estimated from buffer growth` : '–' },
     { k: 'Forward buffer', v: current ? `${current.buffer.toFixed(1)} s` : '–' },
     { k: 'Position', v: current ? `${fmtClock(current.mediaTime, true)}${p.duration ? ` / ${fmtClock(p.duration, true)}` : p.isLive ? ' · live' : ''}` : '–' },
     { k: 'Startup', v: p.startupMs != null ? `${p.startupMs} ms` : '–' },

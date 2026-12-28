@@ -2,6 +2,7 @@ import Hls, { type LevelDetails } from 'hls.js';
 import { useMemo } from 'react';
 
 import { streamStorage } from '@/config/streams';
+import { describeFailure, HLS_ERROR_TEXT, type RequestKind } from '@/features/session/errors';
 import { cueMarker, markerFromDateRange, splitCmcdUrl } from '@/features/session/markers';
 import type { Marker } from '@/features/session/types';
 
@@ -410,10 +411,29 @@ export class WebStreamVideoPlayer {
       this.cmcdEnabled = cmcdOn;
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          this.setStatus('error', { message: `${data.type}: ${data.details}` });
+        // Name the request that failed, when there was one.
+        const code = typeof data.response?.code === 'number' && data.response.code > 0 ? data.response.code : null;
+        const frag = data.frag;
+        let kind: RequestKind | null = null;
+        let url: string | null = null;
+        if (frag) {
+          kind = frag.sn === 'initSegment' ? 'init segment' : 'segment';
+          url = frag.url;
+        } else if (data.context) {
+          kind = data.context.type === 'manifest' ? 'master playlist' : 'playlist';
+          url = data.context.url;
+        } else if (/^key/i.test(data.details)) {
+          kind = 'key';
         }
-        this.emit('hlsError', { fatal: data.fatal, type: data.type, details: data.details });
+        if (/^key/i.test(data.details)) kind = 'key';
+        if (!url && data.url) url = data.url;
+        const isLoad = /Load(Error|TimeOut)$/.test(data.details);
+        const message =
+          kind && (code || isLoad)
+            ? describeFailure({ kind, url, code, detail: data.details.endsWith('TimeOut') ? 'timed out' : null })
+            : (HLS_ERROR_TEXT[data.details] ?? `${data.type}: ${data.details}`);
+        if (data.fatal) this.setStatus('error', { message });
+        this.emit('hlsError', { fatal: data.fatal, type: data.type, details: data.details, message, url, code });
       });
       hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
         this._cachedVideoTrack = undefined;
@@ -476,6 +496,7 @@ export class WebStreamVideoPlayer {
             height: l.height || null,
             codecs: [l.videoCodec, l.audioCodec].filter(Boolean).join(',') || null,
             frameRate: l.attrs?.['FRAME-RATE'] ? Number(l.attrs['FRAME-RATE']) : null,
+            audioGroup: l.attrs?.AUDIO ?? null,
           })),
         });
       });

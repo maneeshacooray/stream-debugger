@@ -45,6 +45,7 @@ export function parseVariants(text: string, baseUrl?: string): Variant[] {
       height,
       codecs: attr(attrs, 'CODECS'),
       frameRate: fr ? Number(fr) : null,
+      audioGroup: attr(attrs, 'AUDIO'),
     });
   }
   return out;
@@ -75,3 +76,29 @@ export function matchVariant(variants: Variant[], bitrate: number | null, height
   }
   return best.index;
 }
+
+const VIDEO_CODECS = /^(avc1|avc3|hvc1|hev1|dvh1|dvhe|dvav|dva1|av01|vp09|vp08|vp8|vp9|mp4v)/i;
+const AUDIO_CODECS = /^(mp4a|ac-3|ec-3|ac-4|opus|flac|fLaC|alac|mp3|dtsc|dtse|dtsx)/i;
+
+export type VariantMedia = 'audio-only' | 'video-only' | 'av' | null;
+
+/**
+ * What a variant carries. CODECS decides when present; a variant with video
+ * codecs, no audio codec and no AUDIO group is video-only. Without CODECS, a
+ * variant with no RESOLUTION is taken as audio-only (what players assume).
+ */
+export function variantMedia(codecs: string | null | undefined, hasResolution: boolean, audioGroup?: string | null): VariantMedia {
+  const list = (codecs ?? '').split(',').map((c) => c.trim()).filter(Boolean);
+  if (list.length === 0) return hasResolution ? null : 'audio-only';
+  const video = list.some((c) => VIDEO_CODECS.test(c));
+  const audio = list.some((c) => AUDIO_CODECS.test(c));
+  if (audio && !video) return 'audio-only';
+  if (video && !audio && !audioGroup) return 'video-only';
+  if (video) return 'av';
+  return null;
+}
+
+export const VARIANT_MEDIA_LABEL: Record<Exclude<VariantMedia, null | 'av'>, string> = {
+  'audio-only': 'audio only',
+  'video-only': 'video only',
+};

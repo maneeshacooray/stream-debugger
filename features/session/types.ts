@@ -11,6 +11,8 @@ export interface Variant {
   frameRate: number | null;
   /** Media playlist URI from the master playlist, resolved. */
   uri?: string;
+  /** AUDIO group from EXT-X-STREAM-INF: audio comes from a separate rendition. */
+  audioGroup?: string | null;
 }
 
 /** One periodic sample, taken on every player timeUpdate (about 2 Hz). */

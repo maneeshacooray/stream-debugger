@@ -2,7 +2,8 @@ import React, { memo, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 
 import { useSession } from '@/features/session/store';
-import type { Marker, Sample, SegmentLoad, Stall, Variant } from '@/features/session/types';
+import { variantMedia } from '@/features/session/manifest';
+import type { Marker, Sample, SegmentLoad, SessionEvent, Stall, Variant } from '@/features/session/types';
 
 import { fmtClock, mono, type Tokens } from './tokens';
 import { Text } from './Text';
@@ -37,6 +38,7 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
   const stalls = useSession((s) => s.stalls);
   const variants = useSession((s) => s.variants);
   const markers = useSession((s) => s.markers);
+  const problems = useSession((s) => s.events).filter((e) => e.level !== 'info' && e.kind === 'error');
   const hasLatency = samples.some((s) => s.latency !== null);
   const [width, setWidth] = useState(0);
   const [t0, t1] = useWindow(zoom, samples);
@@ -122,6 +124,11 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
         <Track tk={tk} label="Stalls" height={22}>
           <StallMarks tk={tk} stalls={stalls} x={x} t0={t0} t1={t1} now={t1} />
         </Track>
+        {problems.length > 0 && (
+          <Track tk={tk} label="Errors" sub={`${problems.length} · tap Events`} height={22}>
+            <ErrorMarks tk={tk} events={problems} x={x} t0={t0} t1={t1} />
+          </Track>
+        )}
         {hasLatency && (
           <Track tk={tk} label="Latency" sub="s behind live" height={compact ? 34 : 40}>
             <LatencyMarks tk={tk} samples={samples} x={x} t0={t0} t1={t1} h={compact ? 34 : 40} />
@@ -197,6 +204,13 @@ function rung(tk: Tokens, variant: number | null, count: number): string {
   return r < 0.34 ? tk.variant[0] : r < 0.67 ? tk.variant[1] : tk.variant[2];
 }
 
+function variantLabel(v: Variant): string | null {
+  const m = variantMedia(v.codecs, !!v.height, v.audioGroup);
+  if (m === 'audio-only') return 'audio only';
+  if (!v.height) return null;
+  return m === 'video-only' ? `${v.height}p · no audio` : `${v.height}p`;
+}
+
 function VariantMarks({ tk, samples, variants, x, t0, t1 }: MarkProps & { samples: Sample[]; variants: Variant[] }) {
   const runs: { a: number; b: number; v: number | null }[] = [];
   for (const s of samples) {
@@ -216,7 +230,7 @@ function VariantMarks({ tk, samples, variants, x, t0, t1 }: MarkProps & { sample
         const v = r.v !== null ? variants[r.v] : undefined;
         return (
           <View key={i} style={{ position: 'absolute', left, width: w, top: 5, bottom: 5, backgroundColor: rung(tk, r.v, variants.length), justifyContent: 'center' }}>
-            {w > 40 && v?.height ? <Text style={{ fontFamily: mono, fontSize: 10, color: tk.isDark ? tk.text : tk.text, paddingLeft: 4 }}>{v.height}p</Text> : null}
+            {w > 40 && v ? <Text style={{ fontFamily: mono, fontSize: 10, color: tk.text, paddingLeft: 4 }}>{variantLabel(v)}</Text> : null}
           </View>
         );
       })}
@@ -302,6 +316,17 @@ function StallMarks({ tk, stalls, x, t0, t1, now }: MarkProps & { stalls: Stall[
         if (end < t0 || s.start > t1) return null;
         const left = x(s.start);
         return <View key={i} style={{ position: 'absolute', left, width: Math.max(3, x(end) - left), top: 5, height: 12, backgroundColor: tk.bad }} />;
+      })}
+    </>
+  );
+}
+
+function ErrorMarks({ tk, events, x, t0, t1 }: MarkProps & { events: SessionEvent[] }) {
+  return (
+    <>
+      {events.map((e) => {
+        if (e.t < t0 || e.t > t1) return null;
+        return <View key={e.id} style={{ position: 'absolute', left: x(e.t) - 1, width: 3, top: 4, bottom: 4, backgroundColor: e.level === 'error' ? tk.bad : tk.warn }} />;
       })}
     </>
   );

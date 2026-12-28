@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import { fetchHLSManifest } from '@/config/streams';
 
+import { describeFailure, type RequestKind } from './errors';
 import { matchVariant, parseVariants, resolveUrl } from './manifest';
 import { parseMediaPlaylistMarkers } from './markers';
 import { sessionStore } from './store';
@@ -48,7 +49,8 @@ export function useSessionRecorder(player: any, url: string) {
     fetchHLSManifest(url)
       .then((res) => {
         if (cancelled) return;
-        s.log('manifest', `GET ${url} → ${res.status}`, res.ok ? 'info' : 'warn');
+        if (res.ok) s.log('manifest', `GET ${url} → ${res.status}`);
+        else s.log('error', describeFailure({ kind: 'master playlist', url, code: res.status }), 'error');
         const variants = parseVariants(res.text, url);
         if (variants.length > 0 && s.get().variants.length === 0) {
           s.setVariants(variants);
@@ -103,8 +105,18 @@ export function useSessionRecorder(player: any, url: string) {
       }
     };
 
+    // Startup: time from load to the first of readyToPlay, playing, or the
+    // playhead moving. On Android the readyToPlay event can arrive before this
+    // effect subscribes, so the other two are fallbacks.
+    const markStarted = () => {
+      if (startupLogged) return;
+      startupLogged = true;
+      s.setProps({ startupMs: Date.now() - loadAt });
+    };
+
     on('playingChange', ({ isPlaying }: { isPlaying: boolean }) => {
       playing = isPlaying;
+      if (isPlaying) markStarted();
       s.log(isPlaying ? 'play' : 'pause', isPlaying ? 'Playing' : 'Paused');
     });
 
@@ -112,10 +124,7 @@ export function useSessionRecorder(player: any, url: string) {
       const t = s.now();
       if (status === 'readyToPlay') {
         ready = true;
-        if (!startupLogged) {
-          startupLogged = true;
-          s.setProps({ startupMs: Date.now() - loadAt });
-        }
+        markStarted();
         const done = s.endStall(t);
         if (done && done.end !== null) s.log('stall', `Resumed after ${(done.end - done.start).toFixed(2)} s`);
       } else if (status === 'loading' && ready && playing) {
@@ -123,7 +132,11 @@ export function useSessionRecorder(player: any, url: string) {
         s.startStall(t);
         s.log('stall', 'Buffer empty, stalled', 'error');
       } else if (status === 'error') {
-        s.log('error', error?.message ?? 'Player error', 'error');
+        // On Android the player's message is generic ("Source error"); the
+        // failed request logged just before says what actually went wrong.
+        const recent = lastFailure && Date.now() - lastFailure.at < 30_000 ? lastFailure.text : null;
+        const raw = error?.message ?? 'Player error';
+        s.log('error', recent && Platform.OS !== 'web' ? `Playback failed: ${recent}` : raw, 'error');
       }
     });
 
@@ -151,6 +164,16 @@ export function useSessionRecorder(player: any, url: string) {
 
     on('timeUpdate', ({ currentTime, bufferedPosition, currentOffsetFromLive, currentLiveTimestamp }: { currentTime: number; bufferedPosition: number; currentOffsetFromLive?: number | null; currentLiveTimestamp?: number | null }) => {
       const props = s.get().props;
+      if (currentTime > 0) markStarted();
+      // videoTrackChange can also fire before we subscribe; read the track
+      // directly until we have a bitrate.
+      if (!props.bitrate && Platform.OS !== 'web') {
+        const vt = (player as { videoTrack?: { bitrate?: number | null; size?: { width: number; height: number } } | null }).videoTrack;
+        if (vt?.bitrate) {
+          s.setProps({ bitrate: vt.bitrate, width: vt.size?.width ?? props.width, height: vt.size?.height ?? props.height });
+          lastVariant = matchVariant(s.get().variants, vt.bitrate, vt.size?.height) ?? lastVariant;
+        }
+      }
       const now = Date.now();
       let estThroughput: number | null = null;
       if (nativeEstimate && prevBuffered && props.bitrate) {
@@ -174,7 +197,7 @@ export function useSessionRecorder(player: any, url: string) {
     });
 
     // Web-only (hls.js) events.
-    on('levelsParsed', ({ levels }: { levels: { bandwidth: number; width: number | null; height: number | null; codecs: string | null; frameRate: number | null }[] }) => {
+    on('levelsParsed', ({ levels }: { levels: { bandwidth: number; width: number | null; height: number | null; codecs: string | null; frameRate: number | null; audioGroup?: string | null }[] }) => {
       s.setVariants(levels.map((l, index) => ({ index, ...l })));
       const codecs = levels[0]?.codecs?.split(',') ?? [];
       s.setProps({ audioCodec: codecs.find((c) => c.startsWith('mp4a') || c.startsWith('ac-3') || c.startsWith('ec-3')) ?? null });
@@ -219,8 +242,32 @@ export function useSessionRecorder(player: any, url: string) {
 
     on('markers', ({ markers }: { markers: import('./types').Marker[] }) => s.addMarkers(markers));
 
-    on('hlsError', ({ fatal, details }: { fatal: boolean; details: string }) => {
-      s.log('error', `${fatal ? 'Fatal' : 'Recoverable'}: ${details}`, fatal ? 'error' : 'warn');
+    on('hlsError', ({ fatal, details, message }: { fatal: boolean; details: string; message?: string }) => {
+      // Fatal errors also come through statusChange with the same message.
+      if (fatal) return;
+      s.log('error', `${message ?? details} (${details})`, 'warn');
+    });
+
+    // Android (patched expo-video): failed requests with URL and HTTP status.
+    // ExoPlayer retries, so log each URL once, and keep the last failure to
+    // explain the playback error that may follow.
+    const failedUrls = new Set<string>();
+    let lastFailure: { at: number; text: string } | null = null;
+    on('loadError', (d: { url: string; kind: string; responseCode: number | null; message: string; canceled: boolean }) => {
+      if (d.canceled) return;
+      const kind = (['playlist', 'segment', 'init segment', 'license'].includes(d.kind) ? d.kind : 'request') as RequestKind;
+      const text = describeFailure({ kind: kind === 'playlist' && d.url === url ? 'master playlist' : kind, url: d.url, code: d.responseCode, detail: d.message });
+      lastFailure = { at: Date.now(), text };
+      if (failedUrls.has(d.url)) return;
+      failedUrls.add(d.url);
+      s.log('error', text, 'warn');
+    });
+
+    // Android (patched expo-video): decoder frame counters.
+    on('frameStats', ({ rendered, dropped, skipped }: { rendered: number; dropped: number; skipped: number }) => {
+      const p = s.get().props;
+      const total = rendered + dropped + skipped;
+      if (p.totalFrames !== total || p.droppedFrames !== dropped) s.setProps({ droppedFrames: dropped, totalFrames: total });
     });
 
     const playTimer = setTimeout(() => {
