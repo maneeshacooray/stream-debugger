@@ -12,6 +12,7 @@ import { Text } from '@/features/tracks/Text';
 import { fonts } from '@/features/tracks/tokens';
 
 import { fetchHLSManifest } from '../config/streams';
+import { VARIANT_MEDIA_LABEL, variantMedia } from '@/features/session/manifest';
 import { Theme } from '../constants/appTheme';
 
 // ============================================================================
@@ -52,6 +53,7 @@ interface VariantStream {
   frameRate?: number;
   uri: string;
   formattedBitrate?: string;
+  audioGroup?: string;
 }
 
 interface Segment {
@@ -287,6 +289,10 @@ function parseHLSPlaylist(content: string, url: string): ParsedPlaylist {
           if (codecVal !== null) {
             currentVariant.codecs = codecVal;
           }
+          const audioVal = extractAttributeValue(attrs, 'AUDIO=');
+          if (audioVal !== null) {
+            currentVariant.audioGroup = audioVal;
+          }
 
           const frVal = extractAttributeValue(attrs, 'FRAME-RATE=');
           if (frVal !== null) {
@@ -393,12 +399,19 @@ function StreamMetadataComponent({ streamUrl, theme, standalone }: StreamMetadat
   // to completely eliminate dynamic layout formatting and string generation overhead inside map callbacks.
   const renderedVariants = useMemo(() => {
     if (!playlist || playlist.variants.length === 0) return null;
-    return playlist.variants.map((variant, idx) => (
+    return playlist.variants.map((variant, idx) => {
+      const media = variantMedia(variant.codecs, !!variant.resolution, variant.audioGroup);
+      return (
       <View key={idx} style={styles.variantItem}>
         <View style={styles.variantHeader}>
-          <Text style={styles.variantResolution}>
-            {variant.resolution || 'Audio Only'}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={styles.variantResolution}>
+              {variant.resolution || (media === 'audio-only' ? 'Audio' : 'No resolution')}
+            </Text>
+            {media === 'audio-only' || media === 'video-only' ? (
+              <Text style={styles.mediaBadge}>{VARIANT_MEDIA_LABEL[media]}</Text>
+            ) : null}
+          </View>
           <Text style={styles.variantBitrate}>
             {variant.formattedBitrate || '--'}
           </Text>
@@ -413,7 +426,8 @@ function StreamMetadataComponent({ streamUrl, theme, standalone }: StreamMetadat
           {variant.uri}
         </Text>
       </View>
-    ));
+      );
+    });
   }, [playlist, styles]);
 
   // Performance optimization: Memoize the rendered segments list to avoid
@@ -877,6 +891,16 @@ const createStyles = (theme: Theme, standalone?: boolean) => StyleSheet.create({
     fontSize: 10,
     fontFamily: fonts.mono,
     flex: 1,
+  },
+  mediaBadge: {
+    color: theme.text.secondary,
+    fontSize: 11,
+    fontFamily: fonts.mono,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
   },
   discontinuityBadge: {
     paddingHorizontal: 0,

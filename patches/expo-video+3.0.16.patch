@@ -1,16 +1,18 @@
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
-index 71164bf..4c23cf9 100644
+index 71164bf..0eb1cc6 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
-@@ -13,6 +13,7 @@ import expo.modules.video.records.IsPlayingEventPayload
+@@ -13,6 +13,9 @@ import expo.modules.video.records.IsPlayingEventPayload
  import expo.modules.video.records.MutedChangedEventPayload
  import expo.modules.video.records.PlaybackError
  import expo.modules.video.records.PlaybackRateChangedEventPayload
++import expo.modules.video.records.FrameStatsEventPayload
++import expo.modules.video.records.LoadErrorEventPayload
 +import expo.modules.video.records.SegmentLoadEventPayload
  import expo.modules.video.records.SourceChangedEventPayload
  import expo.modules.video.records.StatusChangedEventPayload
  import expo.modules.video.records.SubtitleTrack
-@@ -137,6 +138,12 @@ sealed class PlayerEvent {
+@@ -137,6 +140,24 @@ sealed class PlayerEvent {
      override val emitToJS = false
    }
  
@@ -20,31 +22,47 @@ index 71164bf..4c23cf9 100644
 +    override val jsEventPayload = payload
 +  }
 +
++  // stream-debugger patch: JS-only, a failed network request (playlist, segment, key).
++  data class LoadFailed(val payload: LoadErrorEventPayload) : PlayerEvent() {
++    override val name = "loadError"
++    override val jsEventPayload = payload
++  }
++
++  // stream-debugger patch: JS-only, video decoder frame counters.
++  data class FrameStats(val payload: FrameStatsEventPayload) : PlayerEvent() {
++    override val name = "frameStats"
++    override val jsEventPayload = payload
++  }
++
    class PlayedToEnd : PlayerEvent() {
      override val name = "playToEnd"
    }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-index 1c7a55c..2d8c63d 100644
+index 1c7a55c..c5cc036 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-@@ -20,6 +20,8 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
+@@ -20,6 +20,9 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
  import androidx.media3.exoplayer.DefaultRenderersFactory
  import androidx.media3.exoplayer.ExoPlayer
  import androidx.media3.exoplayer.analytics.AnalyticsListener
++import androidx.media3.datasource.HttpDataSource
 +import androidx.media3.exoplayer.source.LoadEventInfo
 +import androidx.media3.exoplayer.source.MediaLoadData
  import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
  import androidx.media3.ui.PlayerView
  import expo.modules.kotlin.AppContext
-@@ -37,6 +39,7 @@ import expo.modules.video.playbackService.ExpoVideoPlaybackService
+@@ -37,6 +40,10 @@ import expo.modules.video.playbackService.ExpoVideoPlaybackService
  import expo.modules.video.playbackService.PlaybackServiceConnection
  import expo.modules.video.records.BufferOptions
  import expo.modules.video.records.PlaybackError
++import expo.modules.video.records.FrameStatsEventPayload
++import expo.modules.video.records.LoadErrorEventPayload
 +import expo.modules.video.records.SegmentLoadEventPayload
++import java.io.IOException
  import expo.modules.video.records.TimeUpdate
  import expo.modules.video.records.VideoSource
  import expo.modules.video.utils.MutableWeakReference
-@@ -301,6 +304,30 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -301,6 +308,56 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
        currentVideoTrack = availableVideoTracks.firstOrNull { it.format?.id == format.id }
        super.onVideoInputFormatChanged(eventTime, format, decoderReuseEvaluation)
      }
@@ -72,14 +90,60 @@ index 1c7a55c..2d8c63d 100644
 +        )
 +      )
 +    }
++
++    // stream-debugger patch: report failed requests with their URL and HTTP
++    // status, so the app can say which request failed instead of only
++    // showing ExoPlayer's playback error.
++    override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, error: IOException, wasCanceled: Boolean) {
++      super.onLoadError(eventTime, loadEventInfo, mediaLoadData, error, wasCanceled)
++      val kind = when (mediaLoadData.dataType) {
++        C.DATA_TYPE_MANIFEST -> "playlist"
++        C.DATA_TYPE_MEDIA -> "segment"
++        C.DATA_TYPE_MEDIA_INITIALIZATION -> "init segment"
++        C.DATA_TYPE_DRM -> "license"
++        else -> "request"
++      }
++      val responseCode = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
++      sendEvent(
++        PlayerEvent.LoadFailed(
++          LoadErrorEventPayload(
++            url = loadEventInfo.uri.toString(),
++            kind = kind,
++            responseCode = responseCode,
++            message = error.message ?: error.javaClass.simpleName,
++            canceled = wasCanceled
++          )
++        )
++      )
++    }
    }
  
    init {
+@@ -482,6 +539,19 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     appContext?.mainQueue?.launch {
+       val updatePayload = TimeUpdate(player.currentPosition / 1000.0, currentOffsetFromLive, currentLiveTimestamp, bufferedPosition)
+       sendEvent(PlayerEvent.TimeUpdated(updatePayload))
++      // stream-debugger patch: frame counters ride along with time updates.
++      player.videoDecoderCounters?.let { counters ->
++        counters.ensureUpdated()
++        sendEvent(
++          PlayerEvent.FrameStats(
++            FrameStatsEventPayload(
++              rendered = counters.renderedOutputBufferCount.toDouble(),
++              dropped = counters.droppedBufferCount.toDouble(),
++              skipped = counters.skippedOutputBufferCount.toDouble()
++            )
++          )
++        )
++      }
+     }
+   }
+ 
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
-index 2cbc397..e3b8122 100644
+index 2cbc397..f8f8260 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
-@@ -38,6 +38,18 @@ class PlaybackRateChangedEventPayload(
+@@ -38,6 +38,34 @@ class PlaybackRateChangedEventPayload(
    @Field val oldPlaybackRate: Float?
  ) : VideoEventPayload
  
@@ -93,6 +157,22 @@ index 2cbc397..e3b8122 100644
 +  @Field val mediaEndMs: Double?,
 +  @Field val bitrate: Int?,
 +  @Field val height: Int?
++) : VideoEventPayload
++
++// stream-debugger patch: one failed network request.
++class LoadErrorEventPayload(
++  @Field val url: String,
++  @Field val kind: String,
++  @Field val responseCode: Int?,
++  @Field val message: String,
++  @Field val canceled: Boolean
++) : VideoEventPayload
++
++// stream-debugger patch: video decoder counters since the source was loaded.
++class FrameStatsEventPayload(
++  @Field val rendered: Double,
++  @Field val dropped: Double,
++  @Field val skipped: Double
 +) : VideoEventPayload
 +
  class TimeUpdate(
