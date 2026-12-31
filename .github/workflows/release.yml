@@ -106,9 +106,14 @@ jobs:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
           TAG="v${VERSION}"
+          # Changes come from constants/releaseNotes.json, the same notes the
+          # app shows in its "What's new" panel after updating.
+          CHANGES=$(node -e "const n=require('./constants/releaseNotes.json')[process.env.VERSION]||[]; process.stdout.write(n.map(l=>'- '+l).join('\n'))")
           NOTES="Release ${TAG}
 
-          **Android:** Download the APK from the Assets below."
+          ${CHANGES}
+
+          **Android:** Download the APK from the Assets below. Installs from 1.6.0 on also offer it in the app."
           gh release create "$TAG" \
             --target ${{ github.sha }} \
             --title "$TAG" \
