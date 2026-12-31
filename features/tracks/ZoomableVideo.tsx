@@ -4,6 +4,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { StreamVideoView } from '@/components/StreamVideoView';
+import { useEnhanceLevel } from '@/features/enhance/store';
 
 // The player's video with pinch to zoom. Zoom stays where you leave it;
 // drag with one finger to look around while zoomed, double-tap (or the
@@ -49,6 +50,7 @@ export const ZoomableVideo = memo(
     const startScale = useSharedValue(1);
     const [zoomed, setZoomed] = useState(false);
     const frame = useRef<View>(null);
+    const enhance = useEnhanceLevel();
 
     const report = useCallback(
       (s: number) => {
@@ -174,6 +176,7 @@ export const ZoomableVideo = memo(
             // A SurfaceView ignores view transforms on Android, so the
             // zoomed picture would not scale. TextureView follows them.
             surfaceType="textureView"
+            enhance={enhance}
           />
         ) : null}
       </Animated.View>
