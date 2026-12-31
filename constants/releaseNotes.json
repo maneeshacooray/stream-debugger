@@ -1,0 +1,6 @@
+{
+  "1.6.1": [
+    "A What's new panel now shows once after each update, with that version's changes.",
+    "Stream Debugger can update itself on Android (since 1.6.0): it checks GitHub for a newer release on launch, downloads it and opens Android's installer. See Settings > Updates."
+  ]
+}

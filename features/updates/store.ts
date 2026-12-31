@@ -22,10 +22,14 @@ const PACKAGE_ID = Constants.expoConfig?.android?.package ?? 'com.streamdebugger
 
 export const installedVersion: string = Constants.expoConfig?.version ?? '0.0.0';
 
+export type CheckResult = 'upToDate' | 'available' | 'error';
+
 interface Prefs {
   autoCheck: boolean;
   skippedVersion?: string;
   lastCheckAt?: number;
+  lastResult?: CheckResult;
+  lastLatest?: string; // newest version seen on GitHub at the last check
 }
 
 export type UpdateStatus =
@@ -127,8 +131,9 @@ export async function checkForUpdate({ manual = false }: { manual?: boolean } = 
   setStatus({ kind: 'checking' });
   try {
     const latest = await fetchLatestRelease();
-    await savePrefs({ lastCheckAt: Date.now() });
-    if (!latest || compareVersions(latest.version, installedVersion) <= 0) {
+    const newer = !!latest && compareVersions(latest.version, installedVersion) > 0;
+    await savePrefs({ lastCheckAt: Date.now(), lastResult: newer ? 'available' : 'upToDate', lastLatest: latest?.version });
+    if (!latest || !newer) {
       await clearDownloads();
       setStatus({ kind: 'upToDate', latest: latest?.version ?? null });
       return;
@@ -147,6 +152,7 @@ export async function checkForUpdate({ manual = false }: { manual?: boolean } = 
     }
   } catch (e) {
     const message = e instanceof ReleaseCheckError ? e.message : "Couldn't check for updates.";
+    await savePrefs({ lastCheckAt: Date.now(), lastResult: 'error' });
     // A failed background check stays quiet; only show it when asked.
     if (manual) setStatus({ kind: 'error', message });
     else setStatus({ kind: 'idle' });

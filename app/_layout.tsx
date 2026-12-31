@@ -11,6 +11,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useThemeMode } from '../config/streams';
 import { useAppTheme } from '../constants/appTheme';
 import { UpdateBar } from '../features/updates/UpdatePanel';
+import { WhatsNewBar } from '../features/updates/WhatsNewBar';
 import { checkForUpdate, initUpdater } from '../features/updates/store';
 
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -55,6 +56,7 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
         </Stack>
         <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+        <WhatsNewBar />
         <UpdateBar />
       </SafeAreaProvider>
     </GestureHandlerRootView>

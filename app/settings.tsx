@@ -186,6 +186,15 @@ export default function Settings() {
   );
 }
 
+function ago(ts: number) {
+  const min = Math.round((Date.now() - ts) / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} h ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
 function UpdatesSection({ tk }: { tk: Tokens }) {
   const { status, prefs } = useUpdater();
   const d = describe(status);
@@ -195,12 +204,22 @@ function UpdatesSection({ tk }: { tk: Tokens }) {
       ? 'Checking GitHub releases'
       : status.kind === 'upToDate'
         ? `You have the latest version (${installedVersion}).`
-        : `Installed: ${installedVersion}`;
+        : null;
+  const lastResult =
+    prefs.lastResult === 'upToDate'
+      ? 'up to date'
+      : prefs.lastResult === 'available'
+        ? `${prefs.lastLatest ?? 'a newer version'} available`
+        : prefs.lastResult === 'error'
+          ? "couldn't reach GitHub"
+          : null;
+  const lastLine = prefs.lastCheckAt ? `Last checked ${ago(prefs.lastCheckAt)}${lastResult ? `: ${lastResult}` : ''}` : 'Not checked yet';
 
   return (
     <Section tk={tk} title="Updates" count={installedVersion}>
       <View style={{ paddingVertical: 10, gap: 10 }}>
-        {d ? <Body tk={tk} d={d} /> : <Text style={{ color: tk.text2, fontSize: 13 }}>{idleLine}</Text>}
+        {d ? <Body tk={tk} d={d} /> : idleLine ? <Text style={{ color: tk.text2, fontSize: 13 }}>{idleLine}</Text> : null}
+        <Text style={{ color: tk.text3, fontSize: 12, fontFamily: mono }}>{`Installed ${installedVersion} · ${lastLine}`}</Text>
         <UpdateActions tk={tk} status={status} inline />
       </View>
       {!busy && status.kind !== 'available' && status.kind !== 'ready' && (
