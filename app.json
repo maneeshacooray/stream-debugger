@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stream Debugger",
     "slug": "stream-debugger",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "streamdebugger",
@@ -20,7 +20,8 @@
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-      "package": "com.streamdebugger.app"
+      "package": "com.streamdebugger.app",
+      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"]
     },
     "web": {
       "output": "static",

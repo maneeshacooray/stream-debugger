@@ -37,6 +37,17 @@ jobs:
         id: version
         run: echo "VERSION=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
 
+      # The in-app updater compares the installed app.json version with the
+      # release tag (from package.json). If they differ, phones would keep
+      # offering the same update, so stop the release instead.
+      - name: Check app.json version matches package.json
+        run: |
+          APP_VERSION=$(node -p "require('./app.json').expo.version")
+          if [ "$APP_VERSION" != "${{ steps.version.outputs.VERSION }}" ]; then
+            echo "::error::app.json version ($APP_VERSION) differs from package.json (${{ steps.version.outputs.VERSION }}). Bump both."
+            exit 1
+          fi
+
       - name: Check EXPO_TOKEN
         run: |
           if [ -z "${{ secrets.EXPO_TOKEN }}" ]; then

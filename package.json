@@ -1,7 +1,7 @@
 {
   "name": "steam-app",
   "main": "expo-router/entry",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Debug and inspect HLS/stream playback, network quality, and playlist metadata.",
   "author": "Maneesha Cooray",
   "scripts": {
@@ -27,9 +27,11 @@
     "expo-constants": "~18.0.13",
     "expo-dev-client": "~6.0.20",
     "expo-device": "~8.0.10",
+    "expo-file-system": "~19.0.21",
     "expo-font": "~14.0.11",
     "expo-haptics": "~15.0.8",
     "expo-image": "~3.0.11",
+    "expo-intent-launcher": "~13.0.8",
     "expo-linking": "~8.0.11",
     "expo-router": "~6.0.23",
     "expo-splash-screen": "~31.0.13",
