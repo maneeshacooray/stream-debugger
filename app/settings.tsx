@@ -9,6 +9,7 @@ import { StreamVideoView } from '@/components/StreamVideoView';
 import { MAX_MULTI_VIEW_STREAMS, type StreamConfig, useStreamConfig } from '@/config/streams';
 import { ABOUT } from '@/constants/about';
 import { clearSummaries, useSavedSessions } from '@/features/compare/store';
+import { ENHANCE_LABEL, ENHANCE_LEVELS, enhanceSupported, setEnhanceLevel, useEnhanceLevel } from '@/features/enhance/store';
 import { Body, describe, UpdateActions } from '@/features/updates/UpdatePanel';
 import { checkForUpdate, installedVersion, openInstallSettings, setAutoCheck, updatesSupported, useUpdater } from '@/features/updates/store';
 import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
@@ -221,6 +222,7 @@ export default function Settings() {
             );
           })}
         </View>
+        {enhanceSupported && <EnhanceRow tk={tk} />}
       </Section>
 
       <Section tk={tk} title="Debugging">
@@ -382,6 +384,33 @@ function Field({ tk, label, value, onChangeText, placeholder, monoFont, multilin
           multiline && { height: undefined, minHeight: 140, textAlignVertical: 'top', paddingVertical: 8, lineHeight: 16 },
         ]}
       />
+    </View>
+  );
+}
+
+// Sharpen and upscale the picture on screen. Off by default; the player
+// marks the picture while it's on, and its sparkle button flips between
+// the raw and enhanced picture.
+function EnhanceRow({ tk }: { tk: Tokens }) {
+  const level = useEnhanceLevel();
+  return (
+    <View style={[styles.row, { borderBottomColor: tk.lineSoft, flexDirection: 'column', alignItems: 'stretch', gap: 8, paddingVertical: 12 }]}>
+      <View style={{ gap: 2 }}>
+        <Text style={{ color: tk.text, fontSize: 14 }}>Enhance video</Text>
+        <Text style={{ color: tk.text3, fontSize: 12, lineHeight: 17 }}>
+          {"Upscales the picture to your screen's resolution and sharpens it, on the GPU. It changes only what you see: stats, frames and exports stay the stream's own. Adds GPU work and battery use, more on 4K screens and when zoomed."}
+        </Text>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 18 }}>
+        {ENHANCE_LEVELS.map((m) => {
+          const on = level === m;
+          return (
+            <Pressable key={m} onPress={() => setEnhanceLevel(m)} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={`Enhance video ${ENHANCE_LABEL[m]}`} hitSlop={8}>
+              <Text style={[{ fontSize: 14, color: on ? tk.text : tk.text2 }, on && { textDecorationLine: 'underline' }]}>{ENHANCE_LABEL[m]}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }

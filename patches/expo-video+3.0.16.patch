@@ -1,18 +1,204 @@
+diff --git a/node_modules/expo-video/android/build.gradle b/node_modules/expo-video/android/build.gradle
+index f17d2d4..7e077eb 100644
+--- a/node_modules/expo-video/android/build.gradle
++++ b/node_modules/expo-video/android/build.gradle
+@@ -25,6 +25,8 @@ dependencies {
+   implementation "androidx.media3:media3-exoplayer-hls:${androidxMedia3Version}"
+   implementation "androidx.media3:media3-ui:${androidxMedia3Version}"
+   implementation "androidx.media3:media3-datasource-okhttp:${androidxMedia3Version}"
++  // stream-debugger patch: GL video effects for the Enhance video option.
++  implementation "androidx.media3:media3-effect:${androidxMedia3Version}"
+ 
+   def fragment_version = "1.6.2"
+   implementation "androidx.fragment:fragment:$fragment_version"
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
+index 59f4cfc..1628955 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
+@@ -274,6 +274,13 @@ class VideoModule : Module() {
+         }
+       }
+ 
++      // stream-debugger patch: display-only enhance pass. sharpness 0..1, negative = off.
++      Function("setEnhance") { ref: VideoPlayer, sharpness: Double ->
++        appContext.mainQueue.launch {
++          ref.setEnhance(sharpness.toFloat())
++        }
++      }
++
+       Property("timeUpdateEventInterval")
+         .get { ref: VideoPlayer ->
+           ref.intervalUpdateClock.interval / 1000.0
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/EnhanceEffect.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/EnhanceEffect.kt
+new file mode 100644
+index 0000000..332b187
+--- /dev/null
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/EnhanceEffect.kt
+@@ -0,0 +1,148 @@
++package expo.modules.video.player
++
++import android.content.Context
++import android.opengl.GLES20
++import androidx.media3.common.VideoFrameProcessingException
++import androidx.media3.common.util.GlProgram
++import androidx.media3.common.util.GlUtil
++import androidx.media3.common.util.Size
++import androidx.media3.common.util.UnstableApi
++import androidx.media3.effect.BaseGlShaderProgram
++import androidx.media3.effect.GlEffect
++import androidx.media3.effect.GlShaderProgram
++import kotlin.math.max
++import kotlin.math.min
++import kotlin.math.roundToInt
++
++// stream-debugger patch: the app's display-only "Enhance video" pass, run
++// as an ExoPlayer video effect. Catmull-Rom upscale toward the screen's
++// resolution plus contrast-adaptive sharpening. Same shader as the web
++// version in features/enhance/shader.ts.
++@UnstableApi
++class EnhanceEffect(private val sharpness: Float, private val targetHeight: Int) : GlEffect {
++  override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
++    EnhanceShaderProgram(useHdr, sharpness, targetHeight)
++}
++
++@UnstableApi
++private class EnhanceShaderProgram(useHdr: Boolean, private val sharpness: Float, private val targetHeight: Int) :
++  BaseGlShaderProgram(useHdr, 1) {
++
++  private val glProgram: GlProgram = createProgram()
++  private var srcWidth = 1f
++  private var srcHeight = 1f
++
++  init {
++    glProgram.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
++  }
++
++  override fun configure(inputWidth: Int, inputHeight: Int): Size {
++    srcWidth = inputWidth.toFloat()
++    srcHeight = inputHeight.toFloat()
++    // Upscale only when the video is smaller than the screen, and by 3x at most.
++    val short = min(inputWidth, inputHeight)
++    if (short <= 0 || short >= targetHeight) return Size(inputWidth, inputHeight)
++    val scale = min(3f, targetHeight.toFloat() / short)
++    val w = max(2, (inputWidth * scale / 2f).roundToInt() * 2)
++    val h = max(2, (inputHeight * scale / 2f).roundToInt() * 2)
++    return Size(w, h)
++  }
++
++  override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
++    try {
++      glProgram.use()
++      glProgram.setSamplerTexIdUniform("uTex", inputTexId, 0)
++      glProgram.setFloatsUniform("uSrc", floatArrayOf(srcWidth, srcHeight))
++      glProgram.setFloatUniform("uSharp", sharpness)
++      glProgram.bindAttributesAndUniforms()
++      GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
++    } catch (e: GlUtil.GlException) {
++      throw VideoFrameProcessingException(e, presentationTimeUs)
++    }
++  }
++
++  override fun release() {
++    super.release()
++    try {
++      glProgram.delete()
++    } catch (e: GlUtil.GlException) {
++      throw VideoFrameProcessingException(e)
++    }
++  }
++
++  companion object {
++    private fun createProgram(): GlProgram =
++      try {
++        GlProgram(VERTEX, FRAGMENT)
++      } catch (e: GlUtil.GlException) {
++        throw VideoFrameProcessingException(e)
++      }
++
++    private const val VERTEX = """
++attribute vec4 aFramePosition;
++varying vec2 vUv;
++void main() {
++  gl_Position = aFramePosition;
++  vUv = aFramePosition.xy * 0.5 + 0.5;
++}
++"""
++
++    private const val FRAGMENT = """
++#ifdef GL_FRAGMENT_PRECISION_HIGH
++precision highp float;
++#else
++precision mediump float;
++#endif
++varying vec2 vUv;
++uniform sampler2D uTex;
++uniform vec2 uSrc;
++uniform float uSharp;
++
++vec3 tap(vec2 p) { return texture2D(uTex, p).rgb; }
++
++vec3 bicubic(vec2 uv) {
++  vec2 pos = uv * uSrc;
++  vec2 t1 = floor(pos - 0.5) + 0.5;
++  vec2 f = pos - t1;
++  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
++  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
++  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
++  vec2 w3 = f * f * (-0.5 + 0.5 * f);
++  vec2 w12 = w1 + w2;
++  vec2 t0 = (t1 - 1.0) / uSrc;
++  vec2 t3 = (t1 + 2.0) / uSrc;
++  vec2 t12 = (t1 + w2 / w12) / uSrc;
++  vec3 c = vec3(0.0);
++  c += tap(vec2(t0.x, t0.y)) * w0.x * w0.y;
++  c += tap(vec2(t12.x, t0.y)) * w12.x * w0.y;
++  c += tap(vec2(t3.x, t0.y)) * w3.x * w0.y;
++  c += tap(vec2(t0.x, t12.y)) * w0.x * w12.y;
++  c += tap(vec2(t12.x, t12.y)) * w12.x * w12.y;
++  c += tap(vec2(t3.x, t12.y)) * w3.x * w12.y;
++  c += tap(vec2(t0.x, t3.y)) * w0.x * w3.y;
++  c += tap(vec2(t12.x, t3.y)) * w12.x * w3.y;
++  c += tap(vec2(t3.x, t3.y)) * w3.x * w3.y;
++  return clamp(c, 0.0, 1.0);
++}
++
++void main() {
++  vec2 px = 1.0 / uSrc;
++  vec3 e = bicubic(vUv);
++  if (uSharp <= 0.0) {
++    gl_FragColor = vec4(e, 1.0);
++    return;
++  }
++  vec3 b = tap(vUv - vec2(0.0, px.y));
++  vec3 d = tap(vUv - vec2(px.x, 0.0));
++  vec3 f = tap(vUv + vec2(px.x, 0.0));
++  vec3 h = tap(vUv + vec2(0.0, px.y));
++  vec3 mn = min(e, min(min(b, d), min(f, h)));
++  vec3 mx = max(e, max(max(b, d), max(f, h)));
++  vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
++  vec3 w = amp * (-1.0 / mix(8.0, 5.0, uSharp));
++  vec3 c = (e + (b + d + f + h) * w) / (1.0 + 4.0 * w);
++  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
++}
++"""
++  }
++}
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
-index 71164bf..0eb1cc6 100644
+index 71164bf..34104f2 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/PlayerEvent.kt
-@@ -13,6 +13,9 @@ import expo.modules.video.records.IsPlayingEventPayload
+@@ -13,6 +13,10 @@ import expo.modules.video.records.IsPlayingEventPayload
  import expo.modules.video.records.MutedChangedEventPayload
  import expo.modules.video.records.PlaybackError
  import expo.modules.video.records.PlaybackRateChangedEventPayload
++import expo.modules.video.records.EnhanceFailedEventPayload
 +import expo.modules.video.records.FrameStatsEventPayload
 +import expo.modules.video.records.LoadErrorEventPayload
 +import expo.modules.video.records.SegmentLoadEventPayload
  import expo.modules.video.records.SourceChangedEventPayload
  import expo.modules.video.records.StatusChangedEventPayload
  import expo.modules.video.records.SubtitleTrack
-@@ -137,6 +140,24 @@ sealed class PlayerEvent {
+@@ -137,6 +141,30 @@ sealed class PlayerEvent {
      override val emitToJS = false
    }
  
@@ -34,11 +220,17 @@ index 71164bf..0eb1cc6 100644
 +    override val jsEventPayload = payload
 +  }
 +
++  // stream-debugger patch: JS-only, the enhance effect failed and was removed.
++  data class EnhanceFailed(val payload: EnhanceFailedEventPayload) : PlayerEvent() {
++    override val name = "enhanceFailed"
++    override val jsEventPayload = payload
++  }
++
    class PlayedToEnd : PlayerEvent() {
      override val name = "playToEnd"
    }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-index 1c7a55c..c5cc036 100644
+index 1c7a55c..57bc5f0 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 @@ -20,6 +20,9 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -51,10 +243,11 @@ index 1c7a55c..c5cc036 100644
  import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
  import androidx.media3.ui.PlayerView
  import expo.modules.kotlin.AppContext
-@@ -37,6 +40,10 @@ import expo.modules.video.playbackService.ExpoVideoPlaybackService
+@@ -37,6 +40,11 @@ import expo.modules.video.playbackService.ExpoVideoPlaybackService
  import expo.modules.video.playbackService.PlaybackServiceConnection
  import expo.modules.video.records.BufferOptions
  import expo.modules.video.records.PlaybackError
++import expo.modules.video.records.EnhanceFailedEventPayload
 +import expo.modules.video.records.FrameStatsEventPayload
 +import expo.modules.video.records.LoadErrorEventPayload
 +import expo.modules.video.records.SegmentLoadEventPayload
@@ -62,7 +255,31 @@ index 1c7a55c..c5cc036 100644
  import expo.modules.video.records.TimeUpdate
  import expo.modules.video.records.VideoSource
  import expo.modules.video.utils.MutableWeakReference
-@@ -301,6 +308,56 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -47,6 +55,7 @@ import kotlinx.coroutines.GlobalScope
+ import kotlinx.coroutines.launch
+ import java.io.FileInputStream
+ import java.lang.ref.WeakReference
++import kotlin.math.min
+ 
+ // https://developer.android.com/guide/topics/media/media3/getting-started/migration-guide#improvements_in_media3
+ @UnstableApi
+@@ -285,6 +294,15 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     }
+ 
+     override fun onPlayerErrorChanged(error: PlaybackException?) {
++      // stream-debugger patch: if the enhance effect is what failed, drop it
++      // and carry on playing the raw picture instead of erroring out.
++      if (error != null && enhanceOn && isEnhanceError(error)) {
++        enhanceOn = false
++        player.setVideoEffects(emptyList())
++        sendEvent(PlayerEvent.EnhanceFailed(EnhanceFailedEventPayload(error.message ?: error.errorCodeName)))
++        player.prepare()
++        return
++      }
+       error?.let {
+         resetPlaybackInfo()
+         setStatus(ERROR, error)
+@@ -301,6 +319,56 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
        currentVideoTrack = availableVideoTracks.firstOrNull { it.format?.id == format.id }
        super.onVideoInputFormatChanged(eventTime, format, decoderReuseEvaluation)
      }
@@ -119,7 +336,49 @@ index 1c7a55c..c5cc036 100644
    }
  
    init {
-@@ -482,6 +539,19 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -354,6 +422,41 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     currentPlayerView.set(playerView)
+   }
+ 
++  // stream-debugger patch: the app's "Enhance video" option.
++  // Plain booleans and a float so their default values are safe even if a
++  // listener runs before this part of the class is initialised.
++  private var enhanceOn = false
++  private var enhanceSharpness = 0f
++  private var enhanceEverOn = false
++
++  private fun isEnhanceError(error: PlaybackException) =
++    error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
++      error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
++
++  fun setEnhance(sharpness: Float) {
++    if (sharpness < 0f) {
++      if (!enhanceOn) return
++      enhanceOn = false
++      // An empty list keeps ExoPlayer's effect pipeline but draws frames as they are.
++      player.setVideoEffects(emptyList())
++      return
++    }
++    if (enhanceOn && sharpness == enhanceSharpness) return
++    enhanceOn = true
++    enhanceSharpness = sharpness
++    val metrics = context.resources.displayMetrics
++    val screen = min(metrics.widthPixels, metrics.heightPixels).coerceIn(480, 2160)
++    player.setVideoEffects(listOf(EnhanceEffect(sharpness, screen)))
++    if (!enhanceEverOn) {
++      enhanceEverOn = true
++      // The video renderer only builds its effect pipeline when it is
++      // enabled, so turn the video track off and on once to rebuild it.
++      val params = player.trackSelectionParameters
++      player.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
++      player.trackSelectionParameters = params
++    }
++  }
++
+   fun prepare() {
+     availableVideoTracks = listOf()
+     currentVideoTrack = null
+@@ -482,6 +585,19 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
      appContext?.mainQueue?.launch {
        val updatePayload = TimeUpdate(player.currentPosition / 1000.0, currentOffsetFromLive, currentLiveTimestamp, bufferedPosition)
        sendEvent(PlayerEvent.TimeUpdated(updatePayload))
@@ -140,10 +399,10 @@ index 1c7a55c..c5cc036 100644
    }
  
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
-index 2cbc397..f8f8260 100644
+index 2cbc397..2a1872e 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoEventPayloads.kt
-@@ -38,6 +38,34 @@ class PlaybackRateChangedEventPayload(
+@@ -38,6 +38,39 @@ class PlaybackRateChangedEventPayload(
    @Field val oldPlaybackRate: Float?
  ) : VideoEventPayload
  
@@ -173,6 +432,11 @@ index 2cbc397..f8f8260 100644
 +  @Field val rendered: Double,
 +  @Field val dropped: Double,
 +  @Field val skipped: Double
++) : VideoEventPayload
++
++// stream-debugger patch: the enhance effect couldn't run and was turned off.
++class EnhanceFailedEventPayload(
++  @Field val message: String
 +) : VideoEventPayload
 +
  class TimeUpdate(

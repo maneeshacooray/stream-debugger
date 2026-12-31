@@ -1,4 +1,8 @@
 {
+  "1.8.0": [
+    "Enhance video (Settings > Display): upscales the picture to your screen and sharpens it on the GPU, at Low, Medium or High. Off by default. It changes only what you see; stats and exports stay the stream's own.",
+    "While it's on, the player marks the picture as enhanced, and the sparkle button next to the video switches between the raw and enhanced picture."
+  ],
   "1.7.1": [
     "Settings is tidier: one short page with Streams, Display, Debugging, Updates and Data. The stream list, multi-view picks and backup and reset each have their own page, and Make default moved into the stream editor.",
     "The main screen on phones keeps Compare, Multi-view and Export behind one More button.",

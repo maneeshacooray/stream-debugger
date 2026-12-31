@@ -2,6 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { EnhanceBadge } from '@/features/enhance/EnhanceBadge';
+import { enhanceSupported, toggleEnhance, useEnhanceLevel } from '@/features/enhance/store';
+
 import { LiveGraph, useLiveGraphPref } from './LiveGraph';
 import { StatsOverlay } from './StatsOverlay';
 import { Text } from './Text';
@@ -15,15 +18,17 @@ interface Props {
   onToggleImmersive: () => void;
 }
 
-// The video plus small controls: stats overlay, the live buffer/bitrate
-// graph, zoom reset (while zoomed) and fullscreen. In fullscreen the stats
-// overlay is on by default. The screen keeps this pane mounted when
+// The video plus small controls: stats overlay, enhance on/off (the level
+// is set in Settings > Display), the live buffer/bitrate graph, zoom reset
+// (while zoomed) and fullscreen. In fullscreen the stats overlay is on by
+// default. The screen keeps this pane mounted when
 // fullscreen toggles, so the player view is never torn down and rebuilt.
 export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onToggleImmersive }: Props) {
   const [overlay, setOverlay] = useState<boolean | null>(null);
   const [graph, setGraph] = useLiveGraphPref();
   const [scale, setScale] = useState(1);
   const zoom = useRef<ZoomHandle>(null);
+  const enhance = useEnhanceLevel();
   const showOverlay = overlay ?? immersive;
 
   return (
@@ -31,6 +36,7 @@ export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onTo
       <ZoomableVideo ref={zoom} player={player} onZoomChange={setScale} />
       {showOverlay && <StatsOverlay />}
       {graph && player && <LiveGraph />}
+      {player && <EnhanceBadge level={enhance} />}
       <View style={styles.controls} pointerEvents="box-none">
         {scale > 1.01 && (
           <Pressable onPress={() => zoom.current?.reset()} accessibilityRole="button" accessibilityLabel="Reset zoom" style={[styles.btn, styles.zoomBtn]}>
@@ -40,6 +46,11 @@ export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onTo
         <Pressable onPress={() => setOverlay(!showOverlay)} accessibilityRole="button" accessibilityLabel={showOverlay ? 'Hide stats overlay' : 'Show stats overlay'} style={styles.btn}>
           <Ionicons name={showOverlay ? 'stats-chart' : 'stats-chart-outline'} size={16} color="#fff" />
         </Pressable>
+        {enhanceSupported && (
+          <Pressable onPress={toggleEnhance} accessibilityRole="button" accessibilityLabel={enhance === 'off' ? 'Enhance the picture' : 'Show the raw picture'} style={styles.btn}>
+            <Ionicons name={enhance === 'off' ? 'sparkles-outline' : 'sparkles'} size={16} color="#fff" />
+          </Pressable>
+        )}
         <Pressable onPress={() => setGraph(!graph)} accessibilityRole="button" accessibilityLabel={graph ? 'Hide buffer and bitrate graph' : 'Show buffer and bitrate graph'} style={styles.btn}>
           <Ionicons name={graph ? 'pulse' : 'pulse-outline'} size={16} color="#fff" />
         </Pressable>
