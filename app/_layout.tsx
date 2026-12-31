@@ -10,6 +10,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useThemeMode } from '../config/streams';
 import { useAppTheme } from '../constants/appTheme';
+import { UpdateBar } from '../features/updates/UpdatePanel';
+import { checkForUpdate, initUpdater } from '../features/updates/store';
 
 SplashScreen.preventAutoHideAsync().catch(() => {
   // splash already hidden (e.g. fast refresh)
@@ -32,6 +34,17 @@ export default function RootLayout() {
     if (loaded || error) SplashScreen.hideAsync().catch(() => {});
   }, [loaded, error]);
 
+  // Android only: look for a newer GitHub release once the app is up.
+  // Skipped in development builds, which a release APK can't replace.
+  useEffect(() => {
+    initUpdater();
+    if (__DEV__) return;
+    const t = setTimeout(() => {
+      checkForUpdate();
+    }, 3000);
+    return () => clearTimeout(t);
+  }, []);
+
   // If the fonts fail to load, render anyway with the system fallbacks.
   if (!loaded && !error) return null;
 
@@ -42,6 +55,7 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
         </Stack>
         <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+        <UpdateBar />
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

@@ -8,6 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StreamVideoView } from '@/components/StreamVideoView';
 import { MAX_MULTI_VIEW_STREAMS, type StreamConfig, useStreamConfig } from '@/config/streams';
 import { ABOUT } from '@/constants/about';
+import { Body, describe, UpdateActions } from '@/features/updates/UpdatePanel';
+import { checkForUpdate, installedVersion, openInstallSettings, setAutoCheck, updatesSupported, useUpdater } from '@/features/updates/store';
 import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
 import { Text } from '@/features/tracks/Text';
 import { fonts, inputReset, mono, type Tokens, useTokens } from '@/features/tracks/tokens';
@@ -169,6 +171,8 @@ export default function Settings() {
         </Row>
       </Section>
 
+      {updatesSupported && <UpdatesSection tk={tk} />}
+
       <Section tk={tk} title="About">
         <View style={{ paddingVertical: 8, gap: 2 }}>
           <Text style={{ color: tk.text, fontSize: 14 }}>
@@ -179,6 +183,37 @@ export default function Settings() {
         </View>
       </Section>
     </Screen>
+  );
+}
+
+function UpdatesSection({ tk }: { tk: Tokens }) {
+  const { status, prefs } = useUpdater();
+  const d = describe(status);
+  const busy = status.kind === 'checking' || status.kind === 'downloading' || status.kind === 'installing';
+  const idleLine =
+    status.kind === 'checking'
+      ? 'Checking GitHub releases'
+      : status.kind === 'upToDate'
+        ? `You have the latest version (${installedVersion}).`
+        : `Installed: ${installedVersion}`;
+
+  return (
+    <Section tk={tk} title="Updates" count={installedVersion}>
+      <View style={{ paddingVertical: 10, gap: 10 }}>
+        {d ? <Body tk={tk} d={d} /> : <Text style={{ color: tk.text2, fontSize: 13 }}>{idleLine}</Text>}
+        <UpdateActions tk={tk} status={status} inline />
+      </View>
+      {!busy && status.kind !== 'available' && status.kind !== 'ready' && (
+        <Row tk={tk} label="Check for updates" onPress={() => checkForUpdate({ manual: true })}>
+          <Text style={{ color: tk.text, fontSize: 14 }}>Check for updates</Text>
+        </Row>
+      )}
+      <Toggle tk={tk} label="Check for updates on launch" value={prefs.autoCheck} onChange={(v) => setAutoCheck(v)} />
+      <Row tk={tk} label="Allow installs from this app" onPress={openInstallSettings}>
+        <Text style={{ color: tk.text, fontSize: 14 }}>Allow installs from this app</Text>
+      </Row>
+      <Muted tk={tk}>Updates come from this app's GitHub releases. Android shows its own Install screen for every update, and the first time it asks you to allow installs from Stream Debugger.</Muted>
+    </Section>
   );
 }
 
