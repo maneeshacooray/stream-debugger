@@ -1,4 +1,10 @@
 {
+  "1.7.0": [
+    "Compare mode: save a session, change the encoder or stream, play again, and see startup, bitrate, throughput, stalls, buffer, dropped frames and errors side by side with the difference. You can also compare with a session you exported (paste it, or open the file on web).",
+    "A live graph on the player shows the last minute of buffer level and bitrate, with stalls in red, so you can see the buffer run down before a stutter. Toggle it with the pulse button.",
+    "Pinch to zoom on the player, in normal and fullscreen view. Drag to look around while zoomed; double-tap or tap the zoom level to reset. On web, ctrl + scroll or a trackpad pinch zooms.",
+    "Fullscreen no longer rebuilds the video view, which could leave the expanded video black until you toggled it again. Android's back button now leaves fullscreen."
+  ],
   "1.6.1": [
     "A What's new panel now shows once after each update, with that version's changes.",
     "Stream Debugger can update itself on Android (since 1.6.0): it checks GitHub for a newer release on launch, downloads it and opens Android's installer. See Settings > Updates."
