@@ -1,13 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { memo, useState } from 'react';
+import React, { memo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { StreamVideoView } from '@/components/StreamVideoView';
-
+import { LiveGraph, useLiveGraphPref } from './LiveGraph';
 import { StatsOverlay } from './StatsOverlay';
-import type { Tokens } from './tokens';
-
-const FULLSCREEN_OPTIONS = { enable: false };
+import { Text } from './Text';
+import { mono, type Tokens } from './tokens';
+import { ZoomableVideo, type ZoomHandle } from './ZoomableVideo';
 
 interface Props {
   tk: Tokens;
@@ -16,22 +15,34 @@ interface Props {
   onToggleImmersive: () => void;
 }
 
-// The video plus two small controls: the stats overlay toggle and the
-// fullscreen toggle. In fullscreen the overlay is on by default.
+// The video plus small controls: stats overlay, the live buffer/bitrate
+// graph, zoom reset (while zoomed) and fullscreen. In fullscreen the stats
+// overlay is on by default. The screen keeps this pane mounted when
+// fullscreen toggles, so the player view is never torn down and rebuilt.
 export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onToggleImmersive }: Props) {
   const [overlay, setOverlay] = useState<boolean | null>(null);
   const [page, setPage] = useState<1 | 2>(1);
+  const [graph, setGraph] = useLiveGraphPref();
+  const [scale, setScale] = useState(1);
+  const zoom = useRef<ZoomHandle>(null);
   const showOverlay = overlay ?? immersive;
 
   return (
-    <View style={[immersive ? StyleSheet.absoluteFill : styles.frame, { backgroundColor: tk.video }]}>
-      {player ? (
-        <StreamVideoView style={StyleSheet.absoluteFill} player={player} allowsPictureInPicture fullscreenOptions={FULLSCREEN_OPTIONS} contentFit="contain" nativeControls />
-      ) : null}
+    <View style={[immersive ? styles.fill : styles.frame, { backgroundColor: tk.video }]}>
+      <ZoomableVideo ref={zoom} player={player} onZoomChange={setScale} />
       {showOverlay && <StatsOverlay page={page} onPage={setPage} />}
+      {graph && player && <LiveGraph />}
       <View style={styles.controls} pointerEvents="box-none">
+        {scale > 1.01 && (
+          <Pressable onPress={() => zoom.current?.reset()} accessibilityRole="button" accessibilityLabel="Reset zoom" style={[styles.btn, styles.zoomBtn]}>
+            <Text style={{ color: '#fff', fontFamily: mono, fontSize: 11 }}>{scale.toFixed(1)}×</Text>
+          </Pressable>
+        )}
         <Pressable onPress={() => setOverlay(!showOverlay)} accessibilityRole="button" accessibilityLabel={showOverlay ? 'Hide stats overlay' : 'Show stats overlay'} style={styles.btn}>
           <Ionicons name={showOverlay ? 'stats-chart' : 'stats-chart-outline'} size={16} color="#fff" />
+        </Pressable>
+        <Pressable onPress={() => setGraph(!graph)} accessibilityRole="button" accessibilityLabel={graph ? 'Hide buffer and bitrate graph' : 'Show buffer and bitrate graph'} style={styles.btn}>
+          <Ionicons name={graph ? 'pulse' : 'pulse-outline'} size={16} color="#fff" />
         </Pressable>
         <Pressable onPress={onToggleImmersive} accessibilityRole="button" accessibilityLabel={immersive ? 'Exit fullscreen' : 'Fullscreen'} style={styles.btn}>
           <Ionicons name={immersive ? 'contract' : 'expand'} size={16} color="#fff" />
@@ -43,6 +54,8 @@ export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onTo
 
 const styles = StyleSheet.create({
   frame: { width: '100%', aspectRatio: 16 / 9, borderRadius: 4, overflow: 'hidden' },
-  controls: { position: 'absolute', right: 8, bottom: 56, flexDirection: 'column', gap: 6 },
+  fill: { flex: 1, width: '100%', overflow: 'hidden' },
+  controls: { position: 'absolute', right: 8, bottom: 56, flexDirection: 'column', alignItems: 'flex-end', gap: 6 },
   btn: { width: 32, height: 32, borderRadius: 6, backgroundColor: 'rgba(11,11,10,0.6)', alignItems: 'center', justifyContent: 'center' },
+  zoomBtn: { width: undefined, minWidth: 32, paddingHorizontal: 6 },
 });

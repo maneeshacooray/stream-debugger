@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View } from 'react-native';
+import { BackHandler, Keyboard, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type StreamConfig, useStreamConfig } from '@/config/streams';
@@ -96,39 +96,51 @@ export default function TracksScreen() {
   const pick = useCallback((s: StreamConfig) => load(s.url, s.id), [load]);
   const toggleImmersive = useCallback(() => setImmersive((v) => !v), []);
 
+  // Android back leaves fullscreen first.
+  useEffect(() => {
+    if (!immersive) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setImmersive(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [immersive]);
+
   const current = streams.find((s) => s.id === streamId);
 
-  if (immersive) {
-    return (
-      <View style={{ flex: 1, backgroundColor: '#000' }}>
-        <StatusBar hidden />
-        <PlayerPane tk={tk} player={player} immersive onToggleImmersive={toggleImmersive} />
-      </View>
-    );
-  }
-
+  // Fullscreen hides everything around the player instead of rendering a
+  // separate tree. The PlayerPane keeps its place in the tree, so the video
+  // view isn't unmounted and rebuilt: rebuilding it restarted hls.js on web
+  // and re-bound the native player to a new view, which sometimes left the
+  // expanded video black until it was toggled again.
+  const im = immersive;
+  const rootStyle = [styles.root, { backgroundColor: im ? '#000' : tk.bg, paddingTop: im ? 0 : insets.top }];
+  const statusBar = <StatusBar hidden={im} barStyle={tk.isDark ? 'light-content' : 'dark-content'} />;
   const header = <Toolbar tk={tk} url={url} onLoad={load} compact={!isLargeScreen} />;
+  const playerPane = <PlayerPane tk={tk} player={url ? player : null} immersive={im} onToggleImmersive={toggleImmersive} />;
 
   if (isLargeScreen) {
     return (
-      <View style={[styles.root, { backgroundColor: tk.bg, paddingTop: insets.top }]}>
-        <StatusBar barStyle={tk.isDark ? 'light-content' : 'dark-content'} />
-        {header}
+      <View style={rootStyle}>
+        {statusBar}
+        {!im && header}
         <View style={{ flex: 1, flexDirection: 'row' }}>
-          <StreamList tk={tk} streams={streams} currentId={streamId} onPick={pick} />
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}>
-            <View style={[styles.split, { borderBottomColor: tk.line }]}>
-              <View style={{ flex: 1.4, padding: 12, minWidth: 0 }}>
-                <PlayerPane tk={tk} player={url ? player : null} immersive={false} onToggleImmersive={toggleImmersive} />
-              </View>
-              <View style={{ flex: 1, minWidth: 300, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12, borderLeftWidth: 1, borderLeftColor: tk.line, maxHeight: 520 }}>
-                <PropertiesPanel tk={tk} url={url} />
-              </View>
+          {!im && <StreamList tk={tk} streams={streams} currentId={streamId} onPick={pick} />}
+          <ScrollView style={{ flex: 1 }} scrollEnabled={!im} contentContainerStyle={im ? { flexGrow: 1 } : { paddingBottom: insets.bottom + 16 }}>
+            <View style={im ? { flex: 1 } : [styles.split, { borderBottomColor: tk.line }]}>
+              <View style={im ? { flex: 1 } : { flex: 1.4, padding: 12, minWidth: 0 }}>{playerPane}</View>
+              {!im && (
+                <View style={{ flex: 1, minWidth: 300, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12, borderLeftWidth: 1, borderLeftColor: tk.line, maxHeight: 520 }}>
+                  <PropertiesPanel tk={tk} url={url} />
+                </View>
+              )}
             </View>
-            <View style={{ borderBottomWidth: 1, borderBottomColor: tk.line }}>
-              <Timeline tk={tk} zoom={zoom} onZoom={setZoom} selection={selection} onSelect={setSelection} />
-            </View>
-            <SelectionTable tk={tk} range={selection} />
+            {!im && (
+              <View style={{ borderBottomWidth: 1, borderBottomColor: tk.line }}>
+                <Timeline tk={tk} zoom={zoom} onZoom={setZoom} selection={selection} onSelect={setSelection} />
+              </View>
+            )}
+            {!im && <SelectionTable tk={tk} range={selection} />}
           </ScrollView>
         </View>
       </View>
@@ -137,8 +149,9 @@ export default function TracksScreen() {
 
   // Phone: player on top, four tabs under it.
   return (
-    <View style={[styles.root, { backgroundColor: tk.bg, paddingTop: insets.top }]}>
-      <StatusBar barStyle={tk.isDark ? 'light-content' : 'dark-content'} />
+    <View style={rootStyle}>
+      {statusBar}
+      {!im && (
       <View style={[styles.phoneHead, { borderBottomColor: tk.line }]}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ color: tk.text, fontWeight: '500', fontSize: 15 }} numberOfLines={1}>
@@ -148,11 +161,14 @@ export default function TracksScreen() {
             {url.replace(/^https?:\/\//, '')}
           </Text>
         </View>
+        <IconBtn tk={tk} icon="git-compare-outline" label="Compare sessions" onPress={() => router.push('/compare')} />
         <IconBtn tk={tk} icon="grid-outline" label="Multi-view" onPress={() => router.push('/multiview')} />
         <IconBtn tk={tk} icon="share-outline" label="Export session" onPress={exportSession} />
         <IconBtn tk={tk} icon="options-outline" label="Settings" onPress={() => router.push('/settings')} />
       </View>
-      {header}
+      )}
+      {!im && header}
+      {!im && (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 6, paddingHorizontal: 12, paddingVertical: 8 }}>
         {streams.map((s) => (
           <Pressable key={s.id} onPress={() => pick(s)} accessibilityRole="button" style={[styles.chip, { borderColor: tk.line, backgroundColor: s.id === streamId ? tk.raised : 'transparent' }]}>
@@ -160,7 +176,9 @@ export default function TracksScreen() {
           </Pressable>
         ))}
       </ScrollView>
-      <PlayerPane tk={tk} player={url ? player : null} immersive={false} onToggleImmersive={toggleImmersive} />
+      )}
+      {playerPane}
+      {!im && (
       <View accessibilityRole="tablist" style={[styles.phoneTabs, { borderBottomColor: tk.line }]}>
         {(['overview', 'timeline', 'requests', 'events'] as PhoneTab[]).map((t) => (
           <Pressable key={t} onPress={() => setPhoneTab(t)} accessibilityRole="tab" accessibilityState={{ selected: phoneTab === t }} style={[styles.phoneTab, phoneTab === t && { borderBottomColor: tk.text }]}>
@@ -168,6 +186,8 @@ export default function TracksScreen() {
           </Pressable>
         ))}
       </View>
+      )}
+      {!im && (
       <View style={{ flex: 1, paddingBottom: insets.bottom }}>
         {phoneTab === 'overview' && (
           <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6 }}>
@@ -192,6 +212,7 @@ export default function TracksScreen() {
           </View>
         )}
       </View>
+      )}
     </View>
   );
 }
@@ -222,6 +243,9 @@ function Toolbar({ tk, url, onLoad, compact }: { tk: Tokens; url: string; onLoad
         <>
           <Pressable onPress={exportSession} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
             <Text style={{ color: tk.text, fontSize: 13 }}>Export</Text>
+          </Pressable>
+          <Pressable onPress={() => router.push('/compare')} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
+            <Text style={{ color: tk.text, fontSize: 13 }}>Compare</Text>
           </Pressable>
           <Pressable onPress={() => router.push('/multiview')} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
             <Text style={{ color: tk.text, fontSize: 13 }}>Multi-view</Text>
