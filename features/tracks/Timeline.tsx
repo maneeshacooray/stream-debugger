@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useRef, useState } from 'react';
+import React, { createContext, memo, useContext, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 
 import { useSession } from '@/features/session/store';
@@ -15,7 +15,10 @@ import { Text } from './Text';
 export type Range = [number, number];
 export type Zoom = 30 | 120 | 'all';
 
-const LABEL_W = 112;
+const LABEL_W_WIDE = 112;
+const LABEL_W_COMPACT = 84;
+// Label column width, narrower on phones so the plot gets the room.
+const LabelW = createContext(LABEL_W_WIDE);
 
 interface Props {
   tk: Tokens;
@@ -33,6 +36,7 @@ function useWindow(zoom: Zoom, samples: Sample[]): Range {
 }
 
 export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, onSelect, compact }: Props) {
+  const LABEL_W = compact ? LABEL_W_COMPACT : LABEL_W_WIDE;
   const samples = useSession((s) => s.samples);
   const segments = useSession((s) => s.segments);
   const stalls = useSession((s) => s.stalls);
@@ -89,6 +93,7 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
   );
 
   return (
+    <LabelW.Provider value={LABEL_W}>
     <View onLayout={onLayout}>
       <View style={[styles.toolbar, { borderBottomColor: tk.lineSoft }]}>
         <Text style={{ color: tk.text, fontWeight: '500', fontSize: 13 }}>Timeline</Text>
@@ -162,13 +167,15 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
         )}
       </View>
     </View>
+    </LabelW.Provider>
   );
 });
 
 function Track({ tk, label, sub, height, children }: { tk: Tokens; label: string; sub?: string; height: number; children: React.ReactNode }) {
+  const LABEL_W = useContext(LabelW);
   return (
     <View style={[styles.track, { borderTopColor: tk.lineSoft, minHeight: height }]}>
-      <View style={{ width: LABEL_W, paddingHorizontal: 12, paddingVertical: 5 }}>
+      <View style={{ width: LABEL_W, paddingHorizontal: LABEL_W < LABEL_W_WIDE ? 8 : 12, paddingVertical: 5 }}>
         <Text style={{ color: tk.text2, fontSize: 13 }}>{label}</Text>
         {sub ? <Text style={{ color: tk.text3, fontSize: 11, fontFamily: mono }}>{sub}</Text> : null}
       </View>
@@ -178,6 +185,7 @@ function Track({ tk, label, sub, height, children }: { tk: Tokens; label: string
 }
 
 function Ruler({ tk, t0, t1, width }: { tk: Tokens; t0: number; t1: number; width: number }) {
+  const LABEL_W = useContext(LabelW);
   const ticks = 6;
   return (
     <View style={{ flexDirection: 'row', height: 22 }}>

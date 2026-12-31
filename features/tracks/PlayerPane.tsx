@@ -21,7 +21,6 @@ interface Props {
 // fullscreen toggles, so the player view is never torn down and rebuilt.
 export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onToggleImmersive }: Props) {
   const [overlay, setOverlay] = useState<boolean | null>(null);
-  const [page, setPage] = useState<1 | 2>(1);
   const [graph, setGraph] = useLiveGraphPref();
   const [scale, setScale] = useState(1);
   const zoom = useRef<ZoomHandle>(null);
@@ -30,7 +29,7 @@ export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onTo
   return (
     <View style={[immersive ? styles.fill : styles.frame, { backgroundColor: tk.video }]}>
       <ZoomableVideo ref={zoom} player={player} onZoomChange={setScale} />
-      {showOverlay && <StatsOverlay page={page} onPage={setPage} />}
+      {showOverlay && <StatsOverlay />}
       {graph && player && <LiveGraph />}
       <View style={styles.controls} pointerEvents="box-none">
         {scale > 1.01 && (

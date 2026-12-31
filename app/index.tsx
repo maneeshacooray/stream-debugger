@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { BackHandler, Keyboard, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View } from 'react-native';
+import { BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type StreamConfig, useStreamConfig } from '@/config/streams';
@@ -161,9 +161,7 @@ export default function TracksScreen() {
             {url.replace(/^https?:\/\//, '')}
           </Text>
         </View>
-        <IconBtn tk={tk} icon="git-compare-outline" label="Compare sessions" onPress={() => router.push('/compare')} />
-        <IconBtn tk={tk} icon="grid-outline" label="Multi-view" onPress={() => router.push('/multiview')} />
-        <IconBtn tk={tk} icon="share-outline" label="Export session" onPress={exportSession} />
+        <MoreMenu tk={tk} top={insets.top + 48} />
         <IconBtn tk={tk} icon="options-outline" label="Settings" onPress={() => router.push('/settings')} />
       </View>
       )}
@@ -241,15 +239,13 @@ function Toolbar({ tk, url, onLoad, compact }: { tk: Tokens; url: string; onLoad
       </Pressable>
       {!compact && (
         <>
-          <Pressable onPress={exportSession} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
-            <Text style={{ color: tk.text, fontSize: 13 }}>Export</Text>
-          </Pressable>
           <Pressable onPress={() => router.push('/compare')} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
             <Text style={{ color: tk.text, fontSize: 13 }}>Compare</Text>
           </Pressable>
           <Pressable onPress={() => router.push('/multiview')} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
             <Text style={{ color: tk.text, fontSize: 13 }}>Multi-view</Text>
           </Pressable>
+          <IconBtn tk={tk} icon="share-outline" label="Export session" onPress={exportSession} />
           <IconBtn tk={tk} icon="options-outline" label="Settings" onPress={() => router.push('/settings')} />
         </>
       )}
@@ -262,6 +258,39 @@ function IconBtn({ tk, icon, label, onPress }: { tk: Tokens; icon: keyof typeof 
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={styles.icon} hitSlop={6}>
       <Ionicons name={icon} size={18} color={tk.text2} />
     </Pressable>
+  );
+}
+
+// Phone header: the less used tools live behind one button instead of a
+// row of icons.
+function MoreMenu({ tk, top }: { tk: Tokens; top: number }) {
+  const [open, setOpen] = useState(false);
+  const item = (icon: keyof typeof Ionicons.glyphMap, label: string, onPress: () => void) => (
+    <Pressable
+      key={label}
+      onPress={() => {
+        setOpen(false);
+        onPress();
+      }}
+      accessibilityRole="menuitem"
+      style={({ pressed }) => [styles.menuItem, pressed && { backgroundColor: tk.raised }]}
+    >
+      <Ionicons name={icon} size={16} color={tk.text2} />
+      <Text style={{ color: tk.text, fontSize: 14 }}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <>
+      <IconBtn tk={tk} icon="ellipsis-horizontal" label="More" onPress={() => setOpen(true)} />
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} accessibilityLabel="Close menu" />
+        <View accessibilityRole="menu" style={[styles.menu, { top, backgroundColor: tk.surface, borderColor: tk.line }]}>
+          {item('git-compare-outline', 'Compare sessions', () => router.push('/compare'))}
+          {item('grid-outline', 'Multi-view', () => router.push('/multiview'))}
+          {item('share-outline', 'Export session', exportSession)}
+        </View>
+      </Modal>
+    </>
   );
 }
 
@@ -309,5 +338,7 @@ const styles = StyleSheet.create({
   phoneHead: { height: 56, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 16, paddingRight: 6, borderBottomWidth: 1 },
   chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1 },
   phoneTabs: { flexDirection: 'row', gap: 20, paddingHorizontal: 16, borderBottomWidth: 1 },
+  menu: { position: 'absolute', right: 8, minWidth: 200, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },
+  menuItem: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 42, paddingHorizontal: 12 },
   phoneTab: { height: 44, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },
 });

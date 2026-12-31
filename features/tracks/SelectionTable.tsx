@@ -41,7 +41,11 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
   const cmcdOn = useSession((s) => s.props.cmcd);
   const [open, setOpen] = useState<string | null>(null);
 
-  const rows = range ? segments.filter((s) => s.t + s.loadMs / 1000 >= range[0] && s.t <= range[1]) : segments.slice(-8);
+  const rows0 = range ? segments.filter((s) => s.t + s.loadMs / 1000 >= range[0] && s.t <= range[1]) : segments.slice(-8);
+  const rows = rows0;
+  // CMCD column only when CMCD is on or a request carried it.
+  const showCmcd = cmcdOn || rows.some((r) => !!r.cmcd);
+  const cols = showCmcd ? COLS : COLS.slice(0, 7);
   const stallsIn = range ? stalls.filter((s) => (s.end ?? Infinity) >= range[0] && s.start <= range[1]) : [];
 
   return (
@@ -61,9 +65,9 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
         </Text>
       ) : (
         <ScrollView horizontal contentContainerStyle={{ minWidth: '100%' }}>
-          <View style={{ flex: 1, minWidth: 720 }}>
+          <View style={{ flex: 1, minWidth: showCmcd ? 720 : 560 }}>
             <View style={[styles.row, { borderBottomColor: tk.line }]}>
-              {COLS.map((c) => (
+              {cols.map((c) => (
                 <Text key={c.key} style={[styles.cell, { flex: c.w, color: tk.text3 }]}>
                   {c.label}
                 </Text>
@@ -90,7 +94,7 @@ export const SelectionTable = memo(function SelectionTable({ tk, range }: { tk: 
                   <Text style={[c(slow), { flex: COLS[4].w }]}>{(s.loadMs / 1000).toFixed(2)} s</Text>
                   <Text style={[c(), { flex: COLS[5].w }]}>{s.duration.toFixed(2)} s</Text>
                   <Text style={[c(slow), { flex: COLS[6].w }]}>{ratio.toFixed(2)}</Text>
-                  <Text numberOfLines={1} style={[c(), { flex: COLS[7].w, color: s.cmcd ? tk.text : tk.text3 }]}>{cmcdOn || s.cmcd ? cmcdSummary(s.cmcd) : 'off'}</Text>
+                  {showCmcd && <Text numberOfLines={1} style={[c(), { flex: COLS[7].w, color: s.cmcd ? tk.text : tk.text3 }]}>{cmcdOn || s.cmcd ? cmcdSummary(s.cmcd) : 'off'}</Text>}
                 </View>
                 {open === `${s.sn}-${i}` && (
                   <View style={{ paddingBottom: 8, gap: 2 }}>

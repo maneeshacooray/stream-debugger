@@ -2,12 +2,13 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert, BackHandler, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { StreamVideoView } from '@/components/StreamVideoView';
 import { MAX_MULTI_VIEW_STREAMS, type StreamConfig, useStreamConfig } from '@/config/streams';
 import { ABOUT } from '@/constants/about';
+import { clearSummaries, useSavedSessions } from '@/features/compare/store';
 import { Body, describe, UpdateActions } from '@/features/updates/UpdatePanel';
 import { checkForUpdate, installedVersion, openInstallSettings, setAutoCheck, updatesSupported, useUpdater } from '@/features/updates/store';
 import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
@@ -41,20 +42,40 @@ function notify(title: string, message: string) {
   }
 }
 
+type Page = 'main' | 'streams' | 'multiview' | 'data';
+
 export default function Settings() {
   const tk = useTokens();
   const insets = useSafeAreaInsets();
   const cfg = useStreamConfig();
   const { streams, settings } = cfg;
+  const { sessions: savedSessions } = useSavedSessions();
+  const [page, setPage] = useState<Page>('main');
   const [editing, setEditing] = useState<StreamConfig | 'new' | null>(null);
   const [importing, setImporting] = useState(false);
 
+  const leave = useCallback(() => (router.canGoBack() ? router.back() : router.replace('/')), []);
+
+  // Android back steps out of the editor and sub-pages before leaving Settings.
+  useEffect(() => {
+    if (!editing && page === 'main') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (editing) setEditing(null);
+      else setPage('main');
+      return true;
+    });
+    return () => sub.remove();
+  }, [editing, page]);
+
   if (editing) {
+    const isDefault = editing !== 'new' && settings.defaultStreamId === editing.id;
     return (
       <Screen tk={tk} insets={insets} title={editing === 'new' ? 'Add stream' : 'Edit stream'} onBack={() => setEditing(null)}>
         <StreamEditor
           tk={tk}
           stream={editing === 'new' ? undefined : editing}
+          isDefault={isDefault}
+          onMakeDefault={editing === 'new' || isDefault ? undefined : () => cfg.setDefaultStream(editing.id)}
           onCancel={() => setEditing(null)}
           onSave={async (name, url, isLive, isFavorite) => {
             if (editing === 'new') await cfg.addStream(name, url, isLive, isFavorite);
@@ -82,50 +103,115 @@ export default function Settings() {
     else if (mvIds.length >= mvLimit) notify('Multi-view is full', `You can pick up to ${mvLimit} streams.`);
     else cfg.setMultiViewStreams([...mvIds, id]);
   };
+  const defaultStream = streams.find((s) => s.id === settings.defaultStreamId);
 
-  return (
-    <Screen tk={tk} insets={insets} title="Settings" onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
-      <Section tk={tk} title="Streams" count={streams.length} action={{ label: 'Add stream', onPress: () => setEditing('new') }}>
-        {streams.length === 0 && <Muted tk={tk}>No streams yet.</Muted>}
-        {streams.map((s) => {
-          const isDefault = settings.defaultStreamId === s.id;
-          return (
-            <Row key={s.id} tk={tk} onPress={() => setEditing(s)} label={`Edit ${s.name}`}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: tk.text, fontSize: 14 }} numberOfLines={1}>{s.name}</Text>
-                <Text style={{ color: tk.text3, fontSize: 11, fontFamily: mono }} numberOfLines={1}>
-                  {[host(s.url), s.isLive ? 'live' : 'vod', isDefault ? 'default' : null].filter(Boolean).join(' · ')}
-                </Text>
-              </View>
-              {!isDefault && <TextBtn tk={tk} label="Make default" onPress={() => cfg.setDefaultStream(s.id)} />}
-              <Pressable onPress={() => cfg.toggleFavorite(s.id)} accessibilityRole="checkbox" accessibilityState={{ checked: s.isFavorite }} accessibilityLabel="Quick access" hitSlop={8} style={styles.icon}>
-                <Ionicons name={s.isFavorite ? 'star' : 'star-outline'} size={16} color={s.isFavorite ? tk.text : tk.text3} />
-              </Pressable>
-            </Row>
-          );
-        })}
-      </Section>
+  if (page === 'streams') {
+    return (
+      <Screen tk={tk} insets={insets} title="Streams" onBack={() => setPage('main')} action={{ label: 'Add stream', onPress: () => setEditing('new') }}>
+        {streams.length === 0 && <Muted tk={tk}>No streams yet. Add one to see it on the main screen.</Muted>}
+        <View style={{ marginTop: 8 }}>
+          {streams.map((s) => {
+            const isDefault = settings.defaultStreamId === s.id;
+            return (
+              <Row key={s.id} tk={tk} onPress={() => setEditing(s)} label={`Edit ${s.name}`}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ color: tk.text, fontSize: 14 }} numberOfLines={1}>{s.name}</Text>
+                  <Text style={{ color: tk.text3, fontSize: 11, fontFamily: mono }} numberOfLines={1}>
+                    {[host(s.url), s.isLive ? 'live' : 'vod', isDefault ? 'default' : null].filter(Boolean).join(' · ')}
+                  </Text>
+                </View>
+                <Pressable onPress={() => cfg.toggleFavorite(s.id)} accessibilityRole="checkbox" accessibilityState={{ checked: s.isFavorite }} accessibilityLabel={`Show ${s.name} in quick access`} hitSlop={8} style={styles.icon}>
+                  <Ionicons name={s.isFavorite ? 'star' : 'star-outline'} size={16} color={s.isFavorite ? tk.text : tk.text3} />
+                </Pressable>
+              </Row>
+            );
+          })}
+        </View>
+        <Muted tk={tk}>Tap a stream to edit it or make it the default. The star shows it in quick access on the main screen.</Muted>
+      </Screen>
+    );
+  }
 
-      <Section tk={tk} title="Multi-view" count={`${mvIds.length} of ${mvLimit}`}>
-        <View style={[styles.row, { borderBottomColor: tk.lineSoft }]}>
-          <Text style={{ color: tk.text2, fontSize: 13, flex: 1 }}>Most streams at once</Text>
+  if (page === 'multiview') {
+    return (
+      <Screen tk={tk} insets={insets} title="Multi-view" onBack={() => setPage('main')}>
+        <View style={[styles.row, { borderBottomColor: tk.lineSoft, marginTop: 8 }]}>
+          <Text style={{ color: tk.text, fontSize: 14, flex: 1 }}>Most streams at once</Text>
           <TextBtn tk={tk} label="−" onPress={() => mvLimit > 1 && cfg.setMaxMultiViewStreams(mvLimit - 1)} />
           <Text style={{ color: tk.text, fontFamily: mono, fontSize: 13, width: 24, textAlign: 'center' }}>{mvLimit}</Text>
           <TextBtn tk={tk} label="+" onPress={() => mvLimit < 16 && cfg.setMaxMultiViewStreams(mvLimit + 1)} />
         </View>
-        {streams.map((s) => {
-          const i = mvIds.indexOf(s.id);
-          return (
-            <Row key={s.id} tk={tk} onPress={() => toggleMv(s.id)} label={`${i >= 0 ? 'Remove' : 'Add'} ${s.name} ${i >= 0 ? 'from' : 'to'} multi-view`} role="checkbox" checked={i >= 0}>
-              <Text style={{ fontFamily: mono, fontSize: 12, color: i >= 0 ? tk.text : tk.text3, width: 22 }}>{i >= 0 ? String(i + 1) : '–'}</Text>
-              <Text style={{ color: i >= 0 ? tk.text : tk.text2, fontSize: 14, flex: 1 }} numberOfLines={1}>{s.name}</Text>
+        <Section tk={tk} title="Streams to show" count={`${mvIds.length} of ${mvLimit}`}>
+          {streams.map((s) => {
+            const i = mvIds.indexOf(s.id);
+            return (
+              <Row key={s.id} tk={tk} onPress={() => toggleMv(s.id)} label={`${i >= 0 ? 'Remove' : 'Add'} ${s.name} ${i >= 0 ? 'from' : 'to'} multi-view`} role="checkbox" checked={i >= 0}>
+                <Text style={{ fontFamily: mono, fontSize: 12, color: i >= 0 ? tk.text : tk.text3, width: 22 }}>{i >= 0 ? String(i + 1) : '–'}</Text>
+                <Text style={{ color: i >= 0 ? tk.text : tk.text2, fontSize: 14, flex: 1 }} numberOfLines={1}>{s.name}</Text>
+              </Row>
+            );
+          })}
+        </Section>
+      </Screen>
+    );
+  }
+
+  if (page === 'data') {
+    return (
+      <Screen tk={tk} insets={insets} title="Backup and data" onBack={() => setPage('main')}>
+        <Section tk={tk} title="Streams and settings">
+          <Row tk={tk} label="Export streams and settings" onPress={async () => {
+            try {
+              const data = await cfg.exportData();
+              await Share.share({ message: data, title: 'Stream Debugger export' });
+            } catch {
+              notify('Export failed', 'The data could not be exported.');
+            }
+          }}>
+            <Text style={{ color: tk.text, fontSize: 14 }}>Export</Text>
+          </Row>
+          {importing ? (
+            <ImportBox tk={tk} onCancel={() => setImporting(false)} onImport={async (json) => {
+              const r = await cfg.importData(json);
+              if (r.success) {
+                setImporting(false);
+                notify('Imported', 'Streams and settings were imported.');
+              } else notify('Import failed', r.error ?? 'The data could not be imported.');
+            }} />
+          ) : (
+            <Row tk={tk} label="Import from JSON" onPress={() => setImporting(true)}>
+              <Text style={{ color: tk.text, fontSize: 14 }}>Import from JSON</Text>
             </Row>
-          );
-        })}
+          )}
+        </Section>
+        <Section tk={tk} title="Saved comparisons" count={savedSessions.length}>
+          {savedSessions.length === 0 ? (
+            <Muted tk={tk}>Sessions you save on the Compare screen show up here.</Muted>
+          ) : (
+            <Row tk={tk} label="Delete saved comparisons" onPress={() => confirm('Delete saved comparisons', `Delete all ${savedSessions.length} saved sessions?`, 'Delete', clearSummaries)}>
+              <Text style={{ color: tk.text, fontSize: 14 }}>Delete all saved sessions</Text>
+            </Row>
+          )}
+        </Section>
+        <Section tk={tk} title="Reset">
+          <Row tk={tk} label="Clear all data" onPress={() => confirm('Clear all data', 'This deletes every stream and setting. It cannot be undone.', 'Clear all', cfg.clearAllData)}>
+            <Text style={{ color: tk.bad, fontSize: 14 }}>Clear all data</Text>
+          </Row>
+        </Section>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen tk={tk} insets={insets} title="Settings" onBack={leave}>
+      <Section tk={tk} title="Streams">
+        <NavRow tk={tk} label="Streams" value={`${streams.length}${defaultStream ? ` · default ${defaultStream.name}` : ''}`} onPress={() => setPage('streams')} />
+        <NavRow tk={tk} label="Multi-view" value={`${mvIds.length} of ${mvLimit} picked`} onPress={() => setPage('multiview')} />
       </Section>
 
-      <Section tk={tk} title="Appearance">
+      <Section tk={tk} title="Display">
         <View style={[styles.row, { borderBottomColor: tk.lineSoft, gap: 18 }]}>
+          <Text style={{ color: tk.text, fontSize: 14, flex: 1 }}>Theme</Text>
           {(['system', 'light', 'dark'] as const).map((m) => {
             const on = (settings.themeMode ?? 'system') === m;
             return (
@@ -138,50 +224,23 @@ export default function Settings() {
       </Section>
 
       <Section tk={tk} title="Debugging">
-        <Toggle tk={tk} label="Send CMCD with requests (web)" value={!!settings.cmcd} onChange={(v) => cfg.setCmcd(v)} />
-        <Muted tk={tk}>Adds a CMCD query parameter to every playlist and segment request so you can inspect it per request. Some signed URLs reject extra parameters. Applies from the next stream you load.</Muted>
-      </Section>
-
-      <Section tk={tk} title="Data">
-        <Row tk={tk} label="Export streams and settings" onPress={async () => {
-          try {
-            const data = await cfg.exportData();
-            await Share.share({ message: data, title: 'Stream Debugger export' });
-          } catch {
-            notify('Export failed', 'The data could not be exported.');
-          }
-        }}>
-          <Text style={{ color: tk.text, fontSize: 14 }}>Export streams and settings</Text>
-        </Row>
-        {importing ? (
-          <ImportBox tk={tk} onCancel={() => setImporting(false)} onImport={async (json) => {
-            const r = await cfg.importData(json);
-            if (r.success) {
-              setImporting(false);
-              notify('Imported', 'Streams and settings were imported.');
-            } else notify('Import failed', r.error ?? 'The data could not be imported.');
-          }} />
-        ) : (
-          <Row tk={tk} label="Import from JSON" onPress={() => setImporting(true)}>
-            <Text style={{ color: tk.text, fontSize: 14 }}>Import from JSON</Text>
-          </Row>
-        )}
-        <Row tk={tk} label="Clear all data" onPress={() => confirm('Clear all data', 'This deletes every stream and setting. It cannot be undone.', 'Clear all', cfg.clearAllData)}>
-          <Text style={{ color: tk.bad, fontSize: 14 }}>Clear all data</Text>
-        </Row>
+        <Toggle tk={tk} label="Send CMCD with requests (web)" sub="Adds CMCD to playlist and segment requests so you can inspect it per request. Some signed URLs reject it. Applies from the next stream you load." value={!!settings.cmcd} onChange={(v) => cfg.setCmcd(v)} />
       </Section>
 
       {updatesSupported && <UpdatesSection tk={tk} />}
 
-      <Section tk={tk} title="About">
-        <View style={{ paddingVertical: 8, gap: 2 }}>
-          <Text style={{ color: tk.text, fontSize: 14 }}>
-            {Constants.expoConfig?.name ?? ABOUT.appName} <Text style={{ color: tk.text3, fontFamily: mono, fontSize: 12 }}>{Constants.expoConfig?.version ?? ABOUT.version}</Text>
-          </Text>
-          <Text style={{ color: tk.text2, fontSize: 13 }}>{ABOUT.developer}</Text>
-          <Text style={{ color: tk.text3, fontSize: 13 }}>{ABOUT.description}</Text>
-        </View>
+      <Section tk={tk} title="Data">
+        <NavRow tk={tk} label="Backup and data" value={`Export, import, reset${savedSessions.length ? ` · ${savedSessions.length} saved` : ''}`} onPress={() => setPage('data')} />
       </Section>
+
+      <View style={{ paddingTop: 28, gap: 2 }}>
+        <Text style={{ color: tk.text2, fontSize: 13 }}>
+          {Constants.expoConfig?.name ?? ABOUT.appName} <Text style={{ color: tk.text3, fontFamily: mono, fontSize: 12 }}>{Constants.expoConfig?.version ?? ABOUT.version}</Text>
+          {' · '}
+          {ABOUT.developer}
+        </Text>
+        <Text style={{ color: tk.text3, fontSize: 12 }}>{ABOUT.description}</Text>
+      </View>
     </Screen>
   );
 }
@@ -217,26 +276,21 @@ function UpdatesSection({ tk }: { tk: Tokens }) {
 
   return (
     <Section tk={tk} title="Updates" count={installedVersion}>
-      <View style={{ paddingVertical: 10, gap: 10 }}>
-        {d ? <Body tk={tk} d={d} /> : idleLine ? <Text style={{ color: tk.text2, fontSize: 13 }}>{idleLine}</Text> : null}
-        <Text style={{ color: tk.text3, fontSize: 12, fontFamily: mono }}>{`Installed ${installedVersion} · ${lastLine}`}</Text>
-        <UpdateActions tk={tk} status={status} inline />
+      <View style={[styles.row, { borderBottomColor: tk.lineSoft, alignItems: 'flex-start' }]}>
+        <View style={{ flex: 1, gap: 6 }}>
+          {d ? <Body tk={tk} d={d} /> : idleLine ? <Text style={{ color: tk.text, fontSize: 14 }}>{idleLine}</Text> : null}
+          <Text style={{ color: tk.text3, fontSize: 12, fontFamily: mono }}>{lastLine}</Text>
+          <UpdateActions tk={tk} status={status} inline />
+        </View>
+        {!busy && status.kind !== 'available' && status.kind !== 'ready' && <TextBtn tk={tk} label="Check now" onPress={() => checkForUpdate({ manual: true })} />}
       </View>
-      {!busy && status.kind !== 'available' && status.kind !== 'ready' && (
-        <Row tk={tk} label="Check for updates" onPress={() => checkForUpdate({ manual: true })}>
-          <Text style={{ color: tk.text, fontSize: 14 }}>Check for updates</Text>
-        </Row>
-      )}
-      <Toggle tk={tk} label="Check for updates on launch" value={prefs.autoCheck} onChange={(v) => setAutoCheck(v)} />
-      <Row tk={tk} label="Allow installs from this app" onPress={openInstallSettings}>
-        <Text style={{ color: tk.text, fontSize: 14 }}>Allow installs from this app</Text>
-      </Row>
-      <Muted tk={tk}>{"Updates come from this app's GitHub releases. Android shows its own Install screen for every update, and the first time it asks you to allow installs from Stream Debugger."}</Muted>
+      <Toggle tk={tk} label="Check on launch" value={prefs.autoCheck} onChange={(v) => setAutoCheck(v)} />
+      <NavRow tk={tk} label="Allow installs from this app" value="Android asks once, the first time you update" onPress={openInstallSettings} />
     </Section>
   );
 }
 
-function Screen({ tk, insets, title, onBack, children }: { tk: Tokens; insets: { top: number; bottom: number }; title: string; onBack: () => void; children: React.ReactNode }) {
+function Screen({ tk, insets, title, onBack, action, children }: { tk: Tokens; insets: { top: number; bottom: number }; title: string; onBack: () => void; action?: { label: string; onPress: () => void }; children: React.ReactNode }) {
   return (
     <View style={{ flex: 1, backgroundColor: tk.bg, paddingTop: insets.top }}>
       <StatusBar barStyle={tk.isDark ? 'light-content' : 'dark-content'} />
@@ -244,7 +298,8 @@ function Screen({ tk, insets, title, onBack, children }: { tk: Tokens; insets: {
         <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Back" style={styles.icon} hitSlop={6}>
           <Ionicons name="chevron-back" size={18} color={tk.text2} />
         </Pressable>
-        <Text style={{ color: tk.text, fontWeight: '500', fontSize: 13 }}>{title}</Text>
+        <Text style={{ color: tk.text, fontWeight: '500', fontSize: 13, flex: 1 }}>{title}</Text>
+        {action && <TextBtn tk={tk} label={action.label} onPress={action.onPress} />}
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }} keyboardShouldPersistTaps="handled">
         <View style={{ width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 16 }}>{children}</View>
@@ -284,6 +339,18 @@ function Row({ tk, onPress, label, role = 'button', checked, children }: { tk: T
   );
 }
 
+function NavRow({ tk, label, value, onPress }: { tk: Tokens; label: string; value?: string; onPress: () => void }) {
+  return (
+    <Row tk={tk} label={label} onPress={onPress}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ color: tk.text, fontSize: 14 }}>{label}</Text>
+        {value ? <Text style={{ color: tk.text3, fontSize: 12 }} numberOfLines={1}>{value}</Text> : null}
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={tk.text3} />
+    </Row>
+  );
+}
+
 function TextBtn({ tk, label, onPress }: { tk: Tokens; label: string; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" hitSlop={8} style={{ paddingHorizontal: 6, minHeight: 28, justifyContent: 'center' }}>
@@ -319,16 +386,19 @@ function Field({ tk, label, value, onChangeText, placeholder, monoFont, multilin
   );
 }
 
-function Toggle({ tk, label, value, onChange }: { tk: Tokens; label: string; value: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ tk, label, sub, value, onChange }: { tk: Tokens; label: string; sub?: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
     <View style={[styles.row, { borderBottomColor: tk.lineSoft }]}>
-      <Text style={{ color: tk.text, fontSize: 14, flex: 1 }}>{label}</Text>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: tk.text, fontSize: 14 }}>{label}</Text>
+        {sub ? <Text style={{ color: tk.text3, fontSize: 12, lineHeight: 17 }}>{sub}</Text> : null}
+      </View>
       <Switch value={value} onValueChange={onChange} accessibilityLabel={label} trackColor={{ true: tk.select, false: tk.line }} thumbColor={tk.isDark ? tk.text : '#fff'} />
     </View>
   );
 }
 
-function StreamEditor({ tk, stream, onSave, onCancel, onDelete }: { tk: Tokens; stream?: StreamConfig; onSave: (name: string, url: string, isLive: boolean, isFavorite: boolean) => Promise<void>; onCancel: () => void; onDelete?: () => void }) {
+function StreamEditor({ tk, stream, isDefault, onMakeDefault, onSave, onCancel, onDelete }: { tk: Tokens; stream?: StreamConfig; isDefault?: boolean; onMakeDefault?: () => void; onSave: (name: string, url: string, isLive: boolean, isFavorite: boolean) => Promise<void>; onCancel: () => void; onDelete?: () => void }) {
   const [name, setName] = useState(stream?.name ?? '');
   const [url, setUrl] = useState(stream?.url ?? '');
   const [isLive, setIsLive] = useState(stream?.isLive ?? false);
@@ -379,6 +449,12 @@ function StreamEditor({ tk, stream, onSave, onCancel, onDelete }: { tk: Tokens; 
       <View style={{ marginTop: 12 }}>
         <Toggle tk={tk} label="Live stream" value={isLive} onChange={setIsLive} />
         <Toggle tk={tk} label="Show in quick access" value={isFavorite} onChange={setIsFavorite} />
+        {stream && (
+          <View style={[styles.row, { borderBottomColor: tk.lineSoft }]}>
+            <Text style={{ color: tk.text, fontSize: 14, flex: 1 }}>Default stream</Text>
+            {isDefault ? <Text style={{ color: tk.text2, fontSize: 13 }}>Opens on launch</Text> : onMakeDefault ? <TextBtn tk={tk} label="Make default" onPress={onMakeDefault} /> : null}
+          </View>
+        )}
       </View>
       <View style={{ marginTop: 14 }}>
         {preview ? (

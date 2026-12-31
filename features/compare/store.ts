@@ -80,3 +80,10 @@ export function useSavedSessions(): { sessions: SessionSummary[]; loaded: boolea
   const isLoaded = useSyncExternalStore(subscribe, () => loaded, () => loaded);
   return { sessions, loaded: isLoaded };
 }
+
+export async function clearSummaries() {
+  await load();
+  list = [];
+  emit();
+  await persist();
+}

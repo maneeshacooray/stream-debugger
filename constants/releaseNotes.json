@@ -1,4 +1,10 @@
 {
+  "1.7.1": [
+    "Settings is tidier: one short page with Streams, Display, Debugging, Updates and Data. The stream list, multi-view picks and backup and reset each have their own page, and Make default moved into the stream editor.",
+    "The main screen on phones keeps Compare, Multi-view and Export behind one More button.",
+    "The stats overlay shows only the numbers now; the graph strip covers buffer and bitrate, and the Timeline the rest.",
+    "Smaller tidy-ups: a narrower Timeline label column on phones, a clearer Problems only filter in Events, and no CMCD column or row where CMCD isn't in use."
+  ],
   "1.7.0": [
     "Compare mode: save a session, change the encoder or stream, play again, and see startup, bitrate, throughput, stalls, buffer, dropped frames and errors side by side with the difference. You can also compare with a session you exported (paste it, or open the file on web).",
     "A live graph on the player shows the last minute of buffer level and bitrate, with stalls in red, so you can see the buffer run down before a stutter. Toggle it with the pulse button.",
