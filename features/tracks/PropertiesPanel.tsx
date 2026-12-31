@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { StreamMetadata } from '@/components/StreamMetadata';
 import { darkTheme, lightTheme } from '@/constants/appTheme';
@@ -58,7 +58,8 @@ export function propertyRows(s: Session): { k: string; v: string; bad?: boolean 
     { k: 'Stalls', v: s.stalls.length ? `${s.stalls.length} · ${stalled.toFixed(2)} s total` : '0', bad: s.stalls.length > 0 },
     ...(current?.latency != null ? [{ k: 'Live latency', v: `${current.latency.toFixed(1)} s behind live edge` }] : []),
     ...(s.markers.length ? [{ k: 'Ad markers', v: `${s.markers.length} · ${s.markers.filter((m) => m.kind === 'scte35-out' || m.kind === 'cue-out' || m.kind === 'interstitial').length} breaks` }] : []),
-    { k: 'CMCD', v: p.cmcd ? 'on · keys per request in the requests table' : 'off · turn on in settings (web)' },
+    // CMCD is a web-only setting; elsewhere the row would only say it's off.
+    ...(p.cmcd || Platform.OS === 'web' ? [{ k: 'CMCD', v: p.cmcd ? 'on · keys per request in the requests table' : 'off · turn on in settings' }] : []),
   ];
 }
 
@@ -101,9 +102,16 @@ export const EventList = memo(function EventList({ tk, limit }: { tk: Tokens; li
           accessibilityLabel="Filter events"
           style={{ ...inputReset, flex: 1, height: 30, lineHeight: 16, fontFamily: fonts.sans, borderWidth: 1, borderColor: tk.line, borderRadius: 6, paddingHorizontal: 8, color: tk.text, fontSize: 12.5, backgroundColor: tk.surface }}
         />
-        <Pressable onPress={() => setErrorsOnly((v) => !v)} accessibilityRole="checkbox" accessibilityState={{ checked: errorsOnly }} hitSlop={8}>
+        <Pressable
+          onPress={() => setErrorsOnly((v) => !v)}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: errorsOnly }}
+          accessibilityLabel="Show problems only"
+          hitSlop={6}
+          style={{ height: 30, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: errorsOnly ? tk.text2 : tk.line, backgroundColor: errorsOnly ? tk.raised : 'transparent', justifyContent: 'center' }}
+        >
           <Text style={{ color: errorsOnly ? tk.text : tk.text2, fontSize: 12.5 }}>
-            {errorsOnly ? '✓ ' : ''}Problems {problems}
+            Problems only <Text style={{ fontFamily: mono, color: problems ? tk.bad : tk.text3 }}>{problems}</Text>
           </Text>
         </Pressable>
       </View>
