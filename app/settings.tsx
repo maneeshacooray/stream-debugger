@@ -212,7 +212,7 @@ function UpdatesSection({ tk }: { tk: Tokens }) {
       <Row tk={tk} label="Allow installs from this app" onPress={openInstallSettings}>
         <Text style={{ color: tk.text, fontSize: 14 }}>Allow installs from this app</Text>
       </Row>
-      <Muted tk={tk}>Updates come from this app's GitHub releases. Android shows its own Install screen for every update, and the first time it asks you to allow installs from Stream Debugger.</Muted>
+      <Muted tk={tk}>{"Updates come from this app's GitHub releases. Android shows its own Install screen for every update, and the first time it asks you to allow installs from Stream Debugger."}</Muted>
     </Section>
   );
 }
