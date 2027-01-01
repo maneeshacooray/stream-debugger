@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useSyncExternalStore } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, PermissionsAndroid, Platform } from 'react-native';
 
 import {
   ApkDownload,
@@ -26,6 +26,10 @@ import { compareVersions, fetchLatestRelease, ReleaseCheckError, type ReleaseInf
 // so it keeps going when the app is switched away from or the screen turns
 // off, and survives the app's process being stopped. Builds without that
 // module download in-process with expo-file-system instead.
+//
+// Progress shows in a notification the app posts itself, which Android 16 also
+// shows as a status bar chip (a Live Update). That needs the notification
+// permission; without it, DownloadManager shows its own plain notification.
 
 export const updatesSupported = Platform.OS === 'android';
 
@@ -46,7 +50,12 @@ interface Prefs {
   lastResult?: CheckResult;
   lastLatest?: string; // newest version seen on GitHub at the last check
   /** A DownloadManager download still in progress, so a restarted app can pick it back up. */
-  pendingDownload?: { id: number; release: ReleaseInfo };
+  pendingDownload?: {
+    id: number;
+    release: ReleaseInfo;
+    /** Progress is in the app's own notification, not DownloadManager's. */
+    ownNotification?: boolean;
+  };
 }
 
 export type UpdateStatus =
@@ -197,31 +206,52 @@ export async function downloadUpdate() {
 const DOWNLOAD_FAILED = 'The download failed. Check your connection and try again.';
 const DOWNLOAD_INCOMPLETE = "The download didn't finish cleanly. Try again.";
 
+/** Whether the app can post its own progress notification. Asks for the permission if Android will still show the question. */
+async function allowOwnNotification(): Promise<boolean> {
+  if (!ApkDownload) return false;
+  try {
+    if (Number(Platform.Version) >= 33) {
+      await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    }
+    return ApkDownload.canShowProgress();
+  } catch {
+    return false;
+  }
+}
+
 /** Hands the download to DownloadManager. False if it couldn't take it. */
 async function startSystemDownload(release: ReleaseInfo): Promise<boolean> {
   if (!ApkDownload) return false;
-  let id: number;
-  try {
-    await FileSystem.makeDirectoryAsync(updatesDir(), { intermediates: true });
-    await FileSystem.deleteAsync(apkPath(release), { idempotent: true });
-    await dropPendingDownload();
-    id = ApkDownload.start(
+  const native = ApkDownload;
+  const start = (quiet: boolean) =>
+    native.start(
       release.apkUrl,
       `stream-debugger-${release.version}.apk`,
       `Stream Debugger ${release.version}`,
       'Downloading the update',
       APK_MIME,
+      quiet,
     );
+  let ownNotification = await allowOwnNotification();
+  if (state.status.kind !== 'downloading') return true; // cancelled at the permission question
+  let id: number;
+  try {
+    await FileSystem.makeDirectoryAsync(updatesDir(), { intermediates: true });
+    await FileSystem.deleteAsync(apkPath(release), { idempotent: true });
+    await dropPendingDownload();
+    if (state.status.kind !== 'downloading') return true; // cancelled while it was starting
+    id = start(ownNotification);
+    if (ownNotification && !native.showProgress(id, release.version, release.apkSize)) {
+      // Nothing would show the progress, so let DownloadManager do it.
+      native.remove(id);
+      ownNotification = false;
+      id = start(false);
+    }
   } catch {
     // DownloadManager is missing or turned off on this phone.
     return false;
   }
-  if (state.status.kind !== 'downloading') {
-    // cancelled while it was starting
-    ApkDownload.remove(id);
-    return true;
-  }
-  await savePrefs({ pendingDownload: { id, release } });
+  await savePrefs({ pendingDownload: { id, release, ownNotification } });
   watchSystemDownload(id, release);
   return true;
 }
@@ -365,6 +395,14 @@ function resumePendingDownload(): Promise<void> {
       }
       set({ dismissed: false });
       setStatus({ kind: 'downloading', release: p.release, received: 0, total: p.release.apkSize });
+      if (p.ownNotification && status !== 'successful') {
+        try {
+          // The service that shows it may have stopped with the app's process.
+          if (ApkDownload.canShowProgress()) ApkDownload.showProgress(p.id, p.release.version, p.release.apkSize);
+        } catch {
+          // the in-app panel still shows progress
+        }
+      }
       watchSystemDownload(p.id, p.release);
     })();
   }
