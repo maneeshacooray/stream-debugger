@@ -115,6 +115,11 @@ export class WebStreamVideoPlayer {
 
   // -- read-only playback info --
 
+  /** Mirrors expo-video's `playing`: true while the video is actually playing. */
+  get playing(): boolean {
+    return !!this.video && !this.video.paused && !this.video.ended;
+  }
+
   get currentTime(): number {
     return this.video?.currentTime ?? 0;
   }
@@ -335,6 +340,7 @@ export class WebStreamVideoPlayer {
       currentTime: this.currentTime,
       currentLiveTimestamp: this.hls?.playingDate ? this.hls.playingDate.getTime() : null,
       currentOffsetFromLive: this.isLive ? this.computeLiveOffset() : null,
+      targetOffsetFromLive: this.isLive ? this.targetLiveOffset() : null,
       bufferedPosition: this.bufferedPosition,
     });
   };
@@ -358,11 +364,45 @@ export class WebStreamVideoPlayer {
     }
   }
 
+  /**
+   * Seconds behind the live edge. hls.js estimates the edge from the last
+   * playlist plus the time since it loaded (Hls.latency). The browser's own
+   * HLS (Safari) only gives the seekable range, whose end is the edge it will
+   * play to.
+   */
   private computeLiveOffset(): number | null {
-    if (this.hls?.liveSyncPosition != null && this.video) {
-      return Math.max(0, this.hls.liveSyncPosition - this.video.currentTime);
+    const video = this.video;
+    if (!video) return null;
+    if (this.hls) {
+      const latency = this.hls.latency;
+      return typeof latency === 'number' && Number.isFinite(latency) ? Math.max(0, latency) : null;
     }
-    return null;
+    const seekable = video.seekable;
+    if (!seekable || seekable.length === 0) return null;
+    try {
+      return Math.max(0, seekable.end(seekable.length - 1) - video.currentTime);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The latency hls.js aims to hold; it raises it after stalls. */
+  private targetLiveOffset(): number | null {
+    const target = this.hls?.targetLatency;
+    return typeof target === 'number' && Number.isFinite(target) && target > 0 ? target : null;
+  }
+
+  /** Jump to the live sync point (hls.js), or near the end of the seekable range. */
+  seekToLive() {
+    const video = this.video;
+    if (!video) return;
+    const sync = this.hls?.liveSyncPosition;
+    if (typeof sync === 'number' && Number.isFinite(sync)) {
+      this.seek(sync);
+      return;
+    }
+    const seekable = video.seekable;
+    if (seekable && seekable.length > 0) this.seek(Math.max(0, seekable.end(seekable.length - 1) - 3));
   }
 
   private loadSource() {
