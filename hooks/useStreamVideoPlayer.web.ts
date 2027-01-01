@@ -114,6 +114,11 @@ export class WebStreamVideoPlayer {
 
   // -- read-only playback info --
 
+  /** Mirrors expo-video's `playing`: true while the video is actually playing. */
+  get playing(): boolean {
+    return !!this.video && !this.video.paused && !this.video.ended;
+  }
+
   get currentTime(): number {
     return this.video?.currentTime ?? 0;
   }
