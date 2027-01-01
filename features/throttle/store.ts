@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from 'expo';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
 import { sessionStore } from '@/features/session/store';
@@ -10,8 +10,8 @@ import { sessionStore } from '@/features/session/store';
 // the rest of the device's traffic is untouched.
 //
 //  - Web: an hls.js loader (./loader.ts) delays the first byte and paces
-//    each response to the set bandwidth. Browsers that play HLS natively
-//    (Safari) bypass hls.js, so the throttle can't apply there.
+//    each response to the set bandwidth. Streams that fall back to the
+//    browser's own HLS player bypass hls.js, so it can't apply there.
 //  - Android: the expo-video patch routes ExoPlayer's HTTP requests through
 //    a throttled data source with the same model.
 //
@@ -61,7 +61,19 @@ let current: ThrottleProfile | null = null;
 let since = Date.now();
 let custom: ThrottleProfile = { id: 'custom', label: 'Custom', kbps: 1000, rttMs: 150, jitterMs: 20, lossPct: 0 };
 const listeners = new Set<() => void>();
-const emit = () => listeners.forEach((fn) => fn());
+// A new object on every change. The React Compiler caches anything read
+// straight from module variables, so components need this to see changes.
+let snapshot: { current: ThrottleProfile | null; custom: ThrottleProfile } = { current, custom };
+const emit = () => {
+  snapshot = { current, custom };
+  listeners.forEach((fn) => fn());
+};
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+};
 
 export function getThrottle(): ThrottleProfile | null {
   return current;
@@ -112,15 +124,7 @@ export function setCustomThrottle(patch: Partial<Pick<ThrottleProfile, 'kbps' | 
 }
 
 export function useThrottle(): { current: ThrottleProfile | null; custom: ThrottleProfile } {
-  const [, force] = useState(0);
-  useEffect(() => {
-    const fn = () => force((n) => n + 1);
-    listeners.add(fn);
-    return () => {
-      listeners.delete(fn);
-    };
-  }, []);
-  return { current, custom };
+  return useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
 }
 
 // ---- whether it's actually applied ----
