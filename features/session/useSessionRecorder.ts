@@ -171,6 +171,24 @@ export function useSessionRecorder(player: any, url: string) {
       if (Platform.OS === 'web') s.setProps({ engine: player.engine || 'web', cmcd: !!player.cmcdEnabled });
     });
 
+    // Dropped frames as marks on the timeline: the player only reports a
+    // running total, so record how much it grew since the last reading.
+    // The total goes back to 0 when the player reloads the source.
+    let lastDropped: number | null = null;
+    let dropsLogged = 0;
+    const noteDropped = (total: number) => {
+      if (lastDropped !== null && total > lastDropped) {
+        const count = total - lastDropped;
+        s.addDrop({ t: s.now(), count });
+        // A burst is worth a line in Events; a frame here and there isn't.
+        if (count >= 5 && dropsLogged < 50) {
+          dropsLogged++;
+          s.log('status', `Dropped ${count} frames`, 'warn');
+        }
+      }
+      lastDropped = total;
+    };
+
     on('timeUpdate', ({ currentTime, bufferedPosition, currentOffsetFromLive, currentLiveTimestamp, targetOffsetFromLive }: { currentTime: number; bufferedPosition: number; currentOffsetFromLive?: number | null; currentLiveTimestamp?: number | null; targetOffsetFromLive?: number | null }) => {
       // Web (hls.js) reports the target it's holding; it rises after stalls.
       if (typeof targetOffsetFromLive === 'number' && Number.isFinite(targetOffsetFromLive) && targetOffsetFromLive > 0) {
@@ -224,6 +242,7 @@ export function useSessionRecorder(player: any, url: string) {
       });
       const q = player.playbackQuality as { dropped: number; total: number } | null | undefined;
       if (q && q.total !== props.totalFrames) s.setProps({ droppedFrames: q.dropped, totalFrames: q.total });
+      if (q) noteDropped(q.dropped);
     });
 
     // Web-only (hls.js) events.
@@ -270,6 +289,16 @@ export function useSessionRecorder(player: any, url: string) {
       }
     });
 
+    // Web (hls.js): keyframes read from each video chunk as it's buffered.
+    const notIndependent = new Set<number>();
+    on('keyframes', (d: { sn: number | string; level: number; start: number; end: number; frames: number; keyframes: number[]; independent: boolean }) => {
+      s.addFrames({ sn: d.sn, variant: d.level, start: d.start, end: d.end, frames: d.frames, keyframes: d.keyframes, independent: d.independent });
+      if (!d.independent && !notIndependent.has(d.level)) {
+        notIndependent.add(d.level);
+        s.log('segment', `Segment ${d.sn} (variant ${d.level}) doesn't start on a keyframe, so it can't be decoded on its own`, 'warn');
+      }
+    });
+
     on('markers', ({ markers }: { markers: import('./types').Marker[] }) => s.addMarkers(markers));
 
     on('hlsError', ({ fatal, details, message }: { fatal: boolean; details: string; message?: string }) => {
@@ -298,6 +327,7 @@ export function useSessionRecorder(player: any, url: string) {
       const p = s.get().props;
       const total = rendered + dropped + skipped;
       if (p.totalFrames !== total || p.droppedFrames !== dropped) s.setProps({ droppedFrames: dropped, totalFrames: total });
+      noteDropped(dropped);
     });
 
     const playTimer = setTimeout(() => {
