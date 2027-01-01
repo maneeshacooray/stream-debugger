@@ -1,4 +1,14 @@
 {
+  "1.9.0": [
+    "Live latency meter: on live streams the player shows how far behind live you are, its target and whether the gap is growing. Go live appears once you fall behind.",
+    "Network throttle: slow the player's requests to 3G, lossy Wi-Fi or numbers you set, and watch it switch quality. It's the signal button on the player, and off at every launch.",
+    "Manifest inspector: see an HLS or DASH stream's quality levels, which one is playing, and its segments with load times. Phones now have a Manifest tab too.",
+    "Session report: share a session as one HTML file that opens in any browser. Compare on web can open it as well.",
+    "Timeline tracks for dropped frames and, on web only, keyframes, with long gaps marked.",
+    "On web, recent Chrome and Edge show segments and variants again. They had switched to their own HLS player, which hides them.",
+    "Playback pauses while Settings, Compare or Multi-view is open, and resumes when you come back.",
+    "Android updates keep downloading in the background, with progress in a notification and, on Android 16 phones that support it, a status bar chip. This starts with the update after 1.9.0."
+  ],
   "1.8.0": [
     "Enhance video (Settings > Display): upscales the picture to your screen and sharpens it on the GPU, at Low, Medium or High. Off by default. It changes only what you see; stats and exports stay the stream's own.",
     "While it's on, the player marks the picture as enhanced, and the sparkle button next to the video switches between the raw and enhanced picture."
