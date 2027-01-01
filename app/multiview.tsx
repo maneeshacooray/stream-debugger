@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StreamVideoView } from '@/components/StreamVideoView';
 import { type StreamConfig, useStreamConfig } from '@/config/streams';
 import { useResponsive } from '@/hooks/useResponsive';
+import { usePauseWhenUnfocused } from '@/hooks/usePauseWhenUnfocused';
 import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
 import { Text } from '@/features/tracks/Text';
 import { mono, type Tokens, useTokens } from '@/features/tracks/tokens';
@@ -24,6 +25,8 @@ function host(url: string) {
 
 const Tile = memo(function Tile({ tk, stream, width }: { tk: Tokens; stream: StreamConfig; width: number }) {
   const player = useStreamVideoPlayer(stream.url || null);
+  // Tiles keep playing under a stream opened from here otherwise.
+  usePauseWhenUnfocused(stream.url ? player : null);
   const [state, setState] = useState<TileState>('loading');
   const [startupMs, setStartupMs] = useState<number | null>(null);
   const [res, setRes] = useState<string | null>(null);

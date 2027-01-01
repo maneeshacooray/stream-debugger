@@ -3,7 +3,17 @@ import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
+
+import {
+  ApkDownload,
+  type ApkDownloadProgress,
+  type ApkDownloadStatus,
+  ERROR_INSUFFICIENT_SPACE,
+  PAUSED_QUEUED_FOR_WIFI,
+  PAUSED_WAITING_FOR_NETWORK,
+  PAUSED_WAITING_TO_RETRY,
+} from '@/modules/apk-download';
 
 import { compareVersions, fetchLatestRelease, ReleaseCheckError, type ReleaseInfo } from './github';
 
@@ -11,6 +21,11 @@ import { compareVersions, fetchLatestRelease, ReleaseCheckError, type ReleaseInf
 // its APK into the app's cache and hands it to Android's package installer.
 // Android always shows its own Install screen for a normal app, and only
 // accepts the update when it is signed with the same key as the installed app.
+//
+// The download goes through Android's DownloadManager (modules/apk-download),
+// so it keeps going when the app is switched away from or the screen turns
+// off, and survives the app's process being stopped. Builds without that
+// module download in-process with expo-file-system instead.
 
 export const updatesSupported = Platform.OS === 'android';
 
@@ -30,6 +45,8 @@ interface Prefs {
   lastCheckAt?: number;
   lastResult?: CheckResult;
   lastLatest?: string; // newest version seen on GitHub at the last check
+  /** A DownloadManager download still in progress, so a restarted app can pick it back up. */
+  pendingDownload?: { id: number; release: ReleaseInfo };
 }
 
 export type UpdateStatus =
@@ -37,7 +54,7 @@ export type UpdateStatus =
   | { kind: 'checking' }
   | { kind: 'upToDate'; latest: string | null }
   | { kind: 'available'; release: ReleaseInfo }
-  | { kind: 'downloading'; release: ReleaseInfo; received: number; total: number }
+  | { kind: 'downloading'; release: ReleaseInfo; received: number; total: number; waiting?: string }
   | { kind: 'ready'; release: ReleaseInfo; fileUri: string; note?: string }
   | { kind: 'installing'; release: ReleaseInfo; fileUri: string }
   | { kind: 'error'; message: string; release?: ReleaseInfo; fileUri?: string; canOpenSettings?: boolean };
@@ -53,6 +70,10 @@ let state: UpdateState = { status: { kind: 'idle' }, dismissed: false, prefs: { 
 const listeners = new Set<() => void>();
 let prefsLoaded: Promise<void> | null = null;
 let download: FileSystem.DownloadResumable | null = null;
+let watchTimer: ReturnType<typeof setInterval> | null = null;
+let watchTick: (() => void) | null = null;
+let installWhenActive = false;
+let resumed: Promise<void> | null = null;
 
 function set(patch: Partial<UpdateState>) {
   state = { ...state, ...patch };
@@ -122,6 +143,8 @@ function busy() {
 export async function checkForUpdate({ manual = false }: { manual?: boolean } = {}) {
   if (!updatesSupported || busy()) return;
   await loadPrefs();
+  await resumePendingDownload();
+  if (busy()) return;
   if (!manual) {
     if (!state.prefs.autoCheck) return;
     const last = state.prefs.lastCheckAt ?? 0;
@@ -134,6 +157,7 @@ export async function checkForUpdate({ manual = false }: { manual?: boolean } = 
     const newer = !!latest && compareVersions(latest.version, installedVersion) > 0;
     await savePrefs({ lastCheckAt: Date.now(), lastResult: newer ? 'available' : 'upToDate', lastLatest: latest?.version });
     if (!latest || !newer) {
+      await dropPendingDownload();
       await clearDownloads();
       setStatus({ kind: 'upToDate', latest: latest?.version ?? null });
       return;
@@ -164,9 +188,214 @@ export async function downloadUpdate() {
   const release = s.kind === 'available' || s.kind === 'error' ? s.release : undefined;
   if (!release || busy()) return;
 
-  const fileUri = apkPath(release);
   set({ dismissed: false });
   setStatus({ kind: 'downloading', release, received: 0, total: release.apkSize });
+  if (ApkDownload && (await startSystemDownload(release))) return;
+  await downloadInProcess(release);
+}
+
+const DOWNLOAD_FAILED = 'The download failed. Check your connection and try again.';
+const DOWNLOAD_INCOMPLETE = "The download didn't finish cleanly. Try again.";
+
+/** Hands the download to DownloadManager. False if it couldn't take it. */
+async function startSystemDownload(release: ReleaseInfo): Promise<boolean> {
+  if (!ApkDownload) return false;
+  let id: number;
+  try {
+    await FileSystem.makeDirectoryAsync(updatesDir(), { intermediates: true });
+    await FileSystem.deleteAsync(apkPath(release), { idempotent: true });
+    await dropPendingDownload();
+    id = ApkDownload.start(
+      release.apkUrl,
+      `stream-debugger-${release.version}.apk`,
+      `Stream Debugger ${release.version}`,
+      'Downloading the update',
+      APK_MIME,
+    );
+  } catch {
+    // DownloadManager is missing or turned off on this phone.
+    return false;
+  }
+  if (state.status.kind !== 'downloading') {
+    // cancelled while it was starting
+    ApkDownload.remove(id);
+    return true;
+  }
+  await savePrefs({ pendingDownload: { id, release } });
+  watchSystemDownload(id, release);
+  return true;
+}
+
+function pausedReason(reason: number): string {
+  switch (reason) {
+    case PAUSED_WAITING_FOR_NETWORK:
+      return 'Waiting for a connection';
+    case PAUSED_QUEUED_FOR_WIFI:
+      return 'Waiting for Wi-Fi';
+    case PAUSED_WAITING_TO_RETRY:
+      return 'Connection dropped, retrying';
+    default:
+      return 'Paused';
+  }
+}
+
+function stopWatching() {
+  if (watchTimer) clearInterval(watchTimer);
+  watchTimer = null;
+  watchTick = null;
+}
+
+/**
+ * Follows a DownloadManager download. The transfer itself doesn't depend on
+ * this: while the app is in the background the ticks may stop, and the next
+ * one after it comes back catches up.
+ */
+function watchSystemDownload(id: number, release: ReleaseInfo) {
+  stopWatching();
+  const tick = () => {
+    const s = state.status;
+    if (s.kind !== 'downloading' || s.release.version !== release.version) {
+      stopWatching();
+      return;
+    }
+    let p: ApkDownloadProgress;
+    try {
+      p = ApkDownload!.query(id);
+    } catch {
+      p = { status: 'failed', received: 0, total: 0, reason: 0 };
+    }
+    switch (p.status) {
+      case 'pending':
+      case 'running':
+      case 'paused':
+        setStatus({
+          kind: 'downloading',
+          release,
+          received: p.received,
+          total: p.total > 0 ? p.total : release.apkSize,
+          waiting: p.status === 'paused' ? pausedReason(p.reason) : undefined,
+        });
+        return;
+      case 'successful':
+        stopWatching();
+        finishSystemDownload(id, release);
+        return;
+      case 'missing':
+        // Cleared from outside the app, e.g. from Android's Downloads list.
+        stopWatching();
+        savePrefs({ pendingDownload: undefined });
+        setStatus({ kind: 'available', release });
+        return;
+      default:
+        stopWatching();
+        dropPendingDownload();
+        setStatus({
+          kind: 'error',
+          release,
+          message:
+            p.reason === ERROR_INSUFFICIENT_SPACE
+              ? "There isn't enough free storage for the update. Free some up and try again."
+              : DOWNLOAD_FAILED,
+        });
+    }
+  };
+  watchTick = tick;
+  watchTimer = setInterval(tick, 500);
+  tick();
+}
+
+async function finishSystemDownload(id: number, release: ReleaseInfo) {
+  const fileUri = apkPath(release);
+  try {
+    const bytes = await ApkDownload!.moveTo(id, fileUri);
+    await savePrefs({ pendingDownload: undefined });
+    if (bytes !== release.apkSize) throw new Error('size mismatch');
+  } catch (e) {
+    await dropPendingDownload();
+    await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => {});
+    if (state.status.kind !== 'downloading') return; // cancelled meanwhile
+    const incomplete = e instanceof Error && e.message === 'size mismatch';
+    setStatus({ kind: 'error', release, message: incomplete ? DOWNLOAD_INCOMPLETE : DOWNLOAD_FAILED });
+    return;
+  }
+  if (state.status.kind !== 'downloading') {
+    // cancelled while the file was being moved
+    await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => {});
+    return;
+  }
+  setStatus({ kind: 'ready', release, fileUri });
+  await installWhenForeground();
+}
+
+/** Cancels and forgets a DownloadManager download, if one is recorded. */
+async function dropPendingDownload() {
+  const p = state.prefs.pendingDownload;
+  if (!p) return;
+  try {
+    ApkDownload?.remove(p.id);
+  } catch {
+    // already gone
+  }
+  await savePrefs({ pendingDownload: undefined });
+}
+
+/**
+ * Picks up a DownloadManager download that was still running when the app's
+ * process was stopped. Runs once per launch.
+ */
+function resumePendingDownload(): Promise<void> {
+  if (!resumed) {
+    resumed = (async () => {
+      await loadPrefs();
+      const p = state.prefs.pendingDownload;
+      if (!p) return;
+      if (!ApkDownload || compareVersions(p.release.version, installedVersion) <= 0) {
+        await dropPendingDownload();
+        return;
+      }
+      let status: ApkDownloadStatus;
+      try {
+        status = ApkDownload.query(p.id).status;
+      } catch {
+        status = 'missing';
+      }
+      if (status === 'missing' || status === 'failed' || busy()) {
+        await dropPendingDownload();
+        return;
+      }
+      set({ dismissed: false });
+      setStatus({ kind: 'downloading', release: p.release, received: 0, total: p.release.apkSize });
+      watchSystemDownload(p.id, p.release);
+    })();
+  }
+  return resumed;
+}
+
+/**
+ * Android won't open the installer for an app in the background, so a
+ * download that finishes while the app is away waits until it's back.
+ */
+async function installWhenForeground() {
+  if (AppState.currentState === 'active') {
+    installWhenActive = false;
+    await installUpdate();
+  } else {
+    installWhenActive = true;
+  }
+}
+
+function onAppStateChange(next: string) {
+  if (next !== 'active') return;
+  watchTick?.();
+  if (installWhenActive && state.status.kind === 'ready') {
+    installWhenActive = false;
+    installUpdate();
+  }
+}
+
+/** The original in-process download, for builds without the DownloadManager module. */
+async function downloadInProcess(release: ReleaseInfo) {
+  const fileUri = apkPath(release);
   try {
     await FileSystem.makeDirectoryAsync(updatesDir(), { intermediates: true });
     await FileSystem.deleteAsync(fileUri, { idempotent: true });
@@ -190,14 +419,12 @@ export async function downloadUpdate() {
       throw new Error('size mismatch');
     }
     setStatus({ kind: 'ready', release, fileUri });
-    await installUpdate();
+    await installWhenForeground();
   } catch (e) {
     download = null;
     if (state.status.kind !== 'downloading') return; // cancelled mid-flight
     await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => {});
-    const msg = e instanceof Error && e.message === 'size mismatch'
-      ? "The download didn't finish cleanly. Try again."
-      : "The download failed. Check your connection and try again.";
+    const msg = e instanceof Error && e.message === 'size mismatch' ? DOWNLOAD_INCOMPLETE : DOWNLOAD_FAILED;
     setStatus({ kind: 'error', message: msg, release });
   }
 }
@@ -206,6 +433,8 @@ export async function cancelDownload() {
   const s = state.status;
   if (s.kind !== 'downloading') return;
   setStatus({ kind: 'available', release: s.release });
+  stopWatching();
+  await dropPendingDownload();
   const d = download;
   download = null;
   try {
@@ -278,7 +507,14 @@ export async function setAutoCheck(on: boolean) {
   await savePrefs({ autoCheck: on });
 }
 
-/** Loads saved preferences so Settings shows them before the first check. */
+let appStateSub: { remove: () => void } | null = null;
+
+/**
+ * Loads saved preferences so Settings shows them before the first check, and
+ * picks up a download that was running when the app was last closed.
+ */
 export function initUpdater() {
-  if (updatesSupported) loadPrefs();
+  if (!updatesSupported) return;
+  if (!appStateSub) appStateSub = AppState.addEventListener('change', onAppStateChange);
+  resumePendingDownload();
 }

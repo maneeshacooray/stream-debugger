@@ -28,7 +28,8 @@ export function describe(status: UpdateStatus): { title: string; detail?: string
       return { title: `Stream Debugger ${status.release.version} is available`, detail: `You have ${installedVersion} · ${mb(status.release.apkSize)} download` };
     case 'downloading': {
       const pct = status.total > 0 ? status.received / status.total : 0;
-      return { title: `Downloading ${status.release.version}`, detail: `${mb(status.received)} of ${mb(status.total)} · ${Math.floor(pct * 100)}%`, progress: pct };
+      const detail = `${mb(status.received)} of ${mb(status.total)} · ${status.waiting ?? `${Math.floor(pct * 100)}%`}`;
+      return { title: `Downloading ${status.release.version}`, detail, progress: pct };
     }
     case 'ready':
       return { title: `${status.release.version} is ready to install`, detail: status.note ?? 'Android will ask you to confirm. The first time, it may ask you to allow installs from Stream Debugger.' };
