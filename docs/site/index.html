@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stream Debugger: see what your HLS stream is doing</title>
+  <meta name="description" content="Stream Debugger plays an HLS stream and shows what happens underneath: segments, bitrate, buffer, stalls, errors and the playlist. Android and web." />
+  <meta name="theme-color" content="#fbfaf9" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#161514" media="(prefers-color-scheme: dark)" />
+  <meta property="og:title" content="Stream Debugger" />
+  <meta property="og:description" content="See what your HLS stream is doing: segments, bitrate, buffer, stalls and errors on one timeline." />
+  <meta property="og:image" content="icon.png" />
+  <link rel="icon" href="icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    /* Colours are the app's own Tracks tokens (features/tracks/tokens.ts). */
+    :root {
+      --bg: #fbfaf9;
+      --surface: #f3f2f0;
+      --raised: #ebe9e6;
+      --line: #e3e1de;
+      --text: #1f1e1c;
+      --text2: #55534f;
+      --text3: #6b6965;
+      --invert-bg: #1f1e1c;
+      --invert-text: #fbfaf9;
+      --select: #2f6bd6;
+      --select-fill: rgba(47, 107, 214, 0.10);
+      --bad: #b3261e;
+      --warn: #9a5b00;
+      --v1: #d9e2ef;
+      --v2: #b5c8e3;
+      --v3: #88a8d6;
+      --bar: #a3a19d;
+      --bar-soft: #e3e1de;
+      --sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+      --radius: 20px;
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #161514;
+        --surface: #1c1b1a;
+        --raised: #242321;
+        --line: #2b2a28;
+        --text: #ecebe9;
+        --text2: #a3a19d;
+        --text3: #8c8a86;
+        --invert-bg: #ecebe9;
+        --invert-text: #161514;
+        --select: #7aaef7;
+        --select-fill: rgba(122, 174, 247, 0.10);
+        --bad: #f0706a;
+        --warn: #e0a54b;
+        --v1: #26303b;
+        --v2: #34465e;
+        --v3: #3e5f8f;
+        --bar: #4a4946;
+        --bar-soft: #2e2d2b;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 400 16px/1.6 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+    .mono { font-family: var(--mono); }
+
+    /* Header */
+    header { padding: 20px 0; }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 600; }
+    .brand img { width: 28px; height: 28px; border-radius: 8px; }
+    nav { display: flex; gap: 22px; font-size: 14px; }
+    nav a { color: var(--text2); text-decoration: none; }
+    nav a:hover { color: var(--text); }
+
+    /* Hero */
+    .hero { padding: 72px 0 48px; text-align: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--line);
+      color: var(--text2); font-size: 13px; text-decoration: none;
+    }
+    .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--select); }
+    h1 {
+      margin: 24px auto 16px; max-width: 760px;
+      font-size: clamp(36px, 6vw, 56px); line-height: 1.08;
+      font-weight: 600; letter-spacing: -0.025em;
+    }
+    .lede { margin: 0 auto; max-width: 600px; color: var(--text2); font-size: 18px; }
+    .actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 12px 22px; border-radius: 999px;
+      font-weight: 500; font-size: 15px; text-decoration: none;
+      border: 1px solid var(--line); background: var(--surface); color: var(--text);
+      transition: background .15s ease;
+    }
+    .btn:hover { background: var(--raised); }
+    .btn.primary { background: var(--invert-bg); color: var(--invert-text); border-color: transparent; }
+    .btn.primary:hover { opacity: .9; }
+    .btn svg { width: 16px; height: 16px; }
+    .meta { margin-top: 18px; color: var(--text3); font-size: 13px; }
+
+    /* Timeline illustration, drawn like the app's Tracks screen */
+    .shot {
+      margin: 56px auto 0; max-width: 880px;
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: 24px; padding: 14px; text-align: left;
+    }
+    .shot-bar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 12px; border-radius: 12px; background: var(--bg);
+      font-family: var(--mono); font-size: 12px; color: var(--text3);
+    }
+    .shot-bar .live { margin-left: auto; color: var(--text2); }
+    .tracks { margin-top: 14px; border-radius: 14px; background: var(--bg); padding: 14px 16px 10px; position: relative; overflow: hidden; }
+    .row { display: grid; grid-template-columns: 76px 1fr; align-items: center; height: 30px; border-bottom: 1px solid var(--line); }
+    .row:last-of-type { border-bottom: 0; }
+    .row .lab { font-family: var(--mono); font-size: 11px; color: var(--text3); }
+    .lane { position: relative; height: 16px; }
+    .lane span { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+    .seg span { width: 2.6%; background: var(--bar); }
+    .seg span.slow { background: var(--bad); }
+    .lane svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+    .sel-area { position: absolute; top: 14px; bottom: 28px; left: calc(16px + 76px); right: 16px; pointer-events: none; }
+    .sel {
+      position: absolute; top: 0; bottom: 0; left: 46%; width: 13%;
+      background: var(--select-fill); border-left: 1px solid var(--select); border-right: 1px solid var(--select);
+    }
+    .axis { display: grid; grid-template-columns: 76px 1fr; margin-top: 6px; }
+    .axis div { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text3); }
+
+    /* Sections */
+    section { padding: 72px 0; }
+    h2 { margin: 0 0 12px; font-size: clamp(26px, 3.6vw, 34px); line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; }
+    .sub { margin: 0; max-width: 620px; color: var(--text2); }
+
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 36px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: var(--radius); padding: 24px;
+    }
+    .card .icon {
+      width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
+      background: var(--bg); border: 1px solid var(--line); color: var(--select); margin-bottom: 16px;
+    }
+    .card .icon svg { width: 18px; height: 18px; }
+    .card h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+    .card p { margin: 0; color: var(--text2); font-size: 14.5px; }
+    .tag { font-family: var(--mono); font-size: 11px; color: var(--text3); margin-left: 6px; font-weight: 400; }
+
+    .new {
+      margin-top: 36px; background: var(--surface); border: 1px solid var(--line);
+      border-radius: var(--radius); padding: 28px 28px 20px;
+    }
+    .new h3 { margin: 0 0 14px; font-size: 16px; font-weight: 600; display: flex; align-items: baseline; gap: 10px; }
+    .new ul { margin: 0; padding: 0; list-style: none; }
+    .new li { position: relative; padding: 0 0 14px 20px; color: var(--text2); font-size: 15px; }
+    .new li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--select); }
+    .new .all { font-size: 14px; color: var(--select); text-decoration: none; }
+
+    .get { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 36px; }
+    .get .card { padding: 28px; display: flex; flex-direction: column; gap: 12px; }
+    .get .card p { flex: 1; }
+    .get .btn { align-self: flex-start; }
+
+    footer { padding: 40px 0 56px; border-top: 1px solid var(--line); color: var(--text3); font-size: 13px; }
+    footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    footer a { color: var(--text2); text-decoration: none; }
+    footer a:hover { color: var(--text); }
+
+    @media (max-width: 820px) {
+      .grid { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 600px) {
+      nav { display: none; }
+      .hero { padding-top: 40px; }
+      .grid, .get { grid-template-columns: 1fr; }
+      .row, .axis { grid-template-columns: 56px 1fr; }
+      .sel-area { left: calc(16px + 56px); }
+      section { padding: 56px 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="brand" href="./">
+        <img src="icon.png" alt="" />
+        <span>Stream Debugger</span>
+      </a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="#whats-new">What's new</a>
+        <a href="#get">Get it</a>
+        <a href="https://github.com/maneeshacooray/stream-debugger">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero wrap">
+      <a class="pill" href="#whats-new"><span class="dot"></span>Version <span class="mono">__VERSION__</span> is out</a>
+      <h1>See what your HLS stream is really doing.</h1>
+      <p class="lede">Stream Debugger plays a stream and lays out what happens underneath: every segment, bitrate switch, stall and error on one timeline, with the playlist beside it.</p>
+      <div class="actions">
+        <a class="btn primary" href="../">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>
+          Open the web app
+        </a>
+        <a class="btn" href="https://github.com/maneeshacooray/stream-debugger/releases/latest/download/stream-debugger.apk">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+          Download for Android
+        </a>
+      </div>
+      <p class="meta">Free and open source · Android and web · GPL-3.0</p>
+
+      <div class="shot" aria-hidden="true">
+        <div class="shot-bar">
+          <span>https://example.com/live/master.m3u8</span>
+          <span class="live">1080p · 5.8 Mbps</span>
+        </div>
+        <div class="tracks">
+          <div class="row">
+            <span class="lab">Variant</span>
+            <div class="lane">
+              <span style="left:0;width:18%;background:var(--v1)"></span>
+              <span style="left:18.4%;width:30%;background:var(--v2)"></span>
+              <span style="left:48.8%;width:12%;background:var(--v1)"></span>
+              <span style="left:61.2%;width:38.8%;background:var(--v3)"></span>
+            </div>
+          </div>
+          <div class="row">
+            <span class="lab">Segments</span>
+            <div class="lane seg">
+              <span style="left:0%"></span><span style="left:4%"></span><span style="left:8%"></span><span style="left:12%"></span>
+              <span style="left:16%"></span><span style="left:20%"></span><span style="left:24%"></span><span style="left:28%"></span>
+              <span style="left:32%"></span><span style="left:36%"></span><span style="left:40%"></span><span style="left:44%"></span>
+              <span class="slow" style="left:48%;width:6%"></span><span style="left:56%"></span><span style="left:60%"></span>
+              <span style="left:64%"></span><span style="left:68%"></span><span style="left:72%"></span><span style="left:76%"></span>
+              <span style="left:80%"></span><span style="left:84%"></span><span style="left:88%"></span><span style="left:92%"></span><span style="left:96%"></span>
+            </div>
+          </div>
+          <div class="row">
+            <span class="lab">Buffer</span>
+            <div class="lane">
+              <svg viewBox="0 0 100 16" preserveAspectRatio="none">
+                <polyline fill="none" stroke="var(--text2)" stroke-width="1.4" vector-effect="non-scaling-stroke"
+                  points="0,14 6,10 12,7 20,5 30,4 40,4 46,6 50,12 53,15 56,15 60,10 66,6 74,4 84,3 92,3 100,3" />
+              </svg>
+            </div>
+          </div>
+          <div class="row">
+            <span class="lab">Stalls</span>
+            <div class="lane">
+              <span style="left:52%;width:5%;background:var(--bad);opacity:.9"></span>
+            </div>
+          </div>
+          <div class="row">
+            <span class="lab">Errors</span>
+            <div class="lane">
+              <span style="left:49.5%;width:.8%;background:var(--warn)"></span>
+              <span style="left:51%;width:.8%;background:var(--bad)"></span>
+            </div>
+          </div>
+          <div class="sel-area"><div class="sel"></div></div>
+          <div class="axis">
+            <span></span>
+            <div><span>00:00</span><span>00:15</span><span>00:30</span><span>00:45</span><span>01:00</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section id="features">
+      <div class="wrap">
+        <h2>Everything a player hides, in one place.</h2>
+        <p class="sub">Built for checking an encoder, a CDN or a player change: play the stream, watch the tracks fill in, and drag across the moment something went wrong.</p>
+
+        <div class="grid">
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7"/></svg></div>
+            <h3>Tracks timeline</h3>
+            <p>Variant switches, segments, buffer, stalls and errors share one time axis. Drag a range to see every request inside it.</p>
+          </div>
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4v16M16 4v16M3 9h5M16 15h5"/></svg></div>
+            <h3>Compare mode</h3>
+            <p>Save a session, change the encoder or stream, play again, and see startup, bitrate, stalls and dropped frames side by side with the difference.</p>
+          </div>
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div>
+            <h3>Live player graph</h3>
+            <p>The last minute of buffer level and bitrate sits on the player, with stalls in red, so you see the buffer run down before a stutter.</p>
+          </div>
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h4M7 14h7"/></svg></div>
+            <h3>Stats overlay</h3>
+            <p>Codecs, resolution, variant, throughput, buffer, startup time, dropped frames and stalls, drawn over the video.</p>
+          </div>
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/></svg></div>
+            <h3>Enhance video <span class="tag">new</span></h3>
+            <p>An optional GPU upscale and sharpen for what you see. Stats and exports always stay the stream's own.</p>
+          </div>
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></div>
+            <h3>In-app updates</h3>
+            <p>On Android the app checks for a newer release on launch, downloads it and hands it to the installer, then shows what changed.</p>
+          </div>
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 4H6a2 2 0 0 0-2 2v3l-2 3 2 3v3a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v3l2 3-2 3v3a2 2 0 0 1-2 2h-2"/></svg></div>
+            <h3>Playlist inspector</h3>
+            <p>Master and media playlists with their variants, audio-only and video-only renditions, and 404s that name the request that failed.</p>
+          </div>
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="2"/><rect x="13" y="4" width="8" height="7" rx="2"/><rect x="3" y="13" width="8" height="7" rx="2"/><rect x="13" y="13" width="8" height="7" rx="2"/></svg></div>
+            <h3>Multi-view</h3>
+            <p>Play several streams at once to compare renditions, origins or encoders by eye.</p>
+          </div>
+          <div class="card">
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg></div>
+            <h3>Session export</h3>
+            <p>Export a whole session as JSON to share with a teammate or load back into compare mode later.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="whats-new">
+      <div class="wrap">
+        <h2>Kept up to date, release by release.</h2>
+        <p class="sub">These are the same notes the app shows after it updates.</p>
+        <div class="new">
+          <h3>Version <span class="mono">__VERSION__</span></h3>
+          <ul>
+__WHATS_NEW__
+          </ul>
+          <a class="all" href="https://github.com/maneeshacooray/stream-debugger/releases">All releases →</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="get">
+      <div class="wrap">
+        <h2>Pick where you debug.</h2>
+        <div class="get">
+          <div class="card">
+            <h3>Android</h3>
+            <p>Install the APK from the latest release. From then on the app offers each new version itself.</p>
+            <a class="btn primary" href="https://github.com/maneeshacooray/stream-debugger/releases/latest/download/stream-debugger.apk">Download the APK</a>
+          </div>
+          <div class="card">
+            <h3>Web</h3>
+            <p>Runs in your browser with nothing to install, and always serves the newest build.</p>
+            <a class="btn" href="../">Open the web app</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Stream Debugger by Maneesha Cooray · GPL-3.0</span>
+      <span>
+        <a href="https://github.com/maneeshacooray/stream-debugger">Source</a> ·
+        <a href="https://github.com/maneeshacooray/stream-debugger/issues">Report an issue</a>
+      </span>
+    </div>
+  </footer>
+</body>
+</html>

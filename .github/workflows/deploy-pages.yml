@@ -6,9 +6,12 @@ name: Deploy Pages
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
+    # Docs don't change the site, except the landing page in docs/site.
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "!docs/**"
+      - "docs/site/**"
 
 permissions:
   contents: read
@@ -44,6 +47,11 @@ jobs:
       # for unknown paths too.
       - name: Add SPA fallback for client-side routing
         run: cp dist/index.html dist/404.html
+
+      # The project landing page lives at /about/, beside the web app, and
+      # takes its version and release notes from the repo at build time.
+      - name: Build landing page
+        run: node docs/site/build.mjs dist/about
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
