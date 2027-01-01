@@ -6,6 +6,8 @@ import { describeFailure, HLS_ERROR_TEXT, type RequestKind } from '@/features/se
 import { keyframeTimes, parseChunkFrames } from '@/features/session/keyframes';
 import { cueMarker, markerFromDateRange, splitCmcdUrl } from '@/features/session/markers';
 import type { Marker } from '@/features/session/types';
+import { type LoaderClass, throttledLoader } from '@/features/throttle/loader';
+import { reportThrottleStatus } from '@/features/throttle/store';
 
 // ============================================================================
 // Web video player backed by hls.js
@@ -443,13 +445,18 @@ export class WebStreamVideoPlayer {
           (super.load as any)(context, config, callbacks);
         }
       }
+      // Every request also goes through the network throttle (Settings ›
+      // Network throttle, or the player's throttle menu). It passes
+      // requests straight through while the throttle is off.
+      const loader = throttledLoader((cmcdOn ? RecordingLoader : Base) as unknown as LoaderClass) as unknown as typeof Base;
       const hls = new Hls(
         cmcdOn
-          ? { cmcd: { sessionId: `sd-${Date.now().toString(36)}`, contentId: this.uri.slice(0, 64) }, loader: RecordingLoader as unknown as typeof Base }
-          : {},
+          ? { cmcd: { sessionId: `sd-${Date.now().toString(36)}`, contentId: this.uri.slice(0, 64) }, loader }
+          : { loader },
       );
       this.hls = hls;
       this.cmcdEnabled = cmcdOn;
+      reportThrottleStatus({ applied: true });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
         // Name the request that failed, when there was one.
@@ -575,6 +582,10 @@ export class WebStreamVideoPlayer {
     } else {
       // Safari (native HLS), or a non-HLS source (mp4 etc.) — let the
       // browser handle it directly.
+      reportThrottleStatus({
+        applied: false,
+        reason: looksLikeHls ? "This browser plays HLS itself, out of the throttle's reach" : 'Only HLS streams can be throttled',
+      });
       video.src = this.uri;
       video.load();
     }

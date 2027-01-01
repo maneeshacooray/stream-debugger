@@ -10,6 +10,8 @@ import { MAX_MULTI_VIEW_STREAMS, type StreamConfig, useStreamConfig } from '@/co
 import { ABOUT } from '@/constants/about';
 import { clearSummaries, useSavedSessions } from '@/features/compare/store';
 import { ENHANCE_LABEL, ENHANCE_LEVELS, enhanceSupported, setEnhanceLevel, useEnhanceLevel } from '@/features/enhance/store';
+import { ThrottleSettingsRow } from '@/features/throttle/ThrottleSettings';
+import { throttleSupported } from '@/features/throttle/store';
 import { Body, describe, UpdateActions } from '@/features/updates/UpdatePanel';
 import { checkForUpdate, installedVersion, openInstallSettings, setAutoCheck, updatesSupported, useUpdater } from '@/features/updates/store';
 import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
@@ -227,6 +229,7 @@ export default function Settings() {
 
       <Section tk={tk} title="Debugging">
         <Toggle tk={tk} label="Send CMCD with requests (web)" sub="Adds CMCD to playlist and segment requests so you can inspect it per request. Some signed URLs reject it. Applies from the next stream you load." value={!!settings.cmcd} onChange={(v) => cfg.setCmcd(v)} />
+        {throttleSupported && <ThrottleSettingsRow tk={tk} />}
       </Section>
 
       {updatesSupported && <UpdatesSection tk={tk} />}
