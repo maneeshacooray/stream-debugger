@@ -1,14 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
-import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type StreamConfig, useStreamConfig } from '@/config/streams';
 import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
 import { useResponsive } from '@/hooks/useResponsive';
-import { sessionStore, useSession } from '@/features/session/store';
+import { hasSession, type ExportKind } from '@/features/report/export';
+import { shareSession } from '@/features/report/share';
+import { useSession } from '@/features/session/store';
 import { useSessionRecorder } from '@/features/session/useSessionRecorder';
 import { PlayerPane } from '@/features/tracks/PlayerPane';
 import { EventList, PropertiesPanel, PropertiesTable } from '@/features/tracks/PropertiesPanel';
@@ -28,22 +29,20 @@ function host(url: string) {
   return m ? m[1] : url;
 }
 
-async function exportSession() {
-  const json = sessionStore.toJSON({
-    app: { name: Constants.expoConfig?.name ?? 'Stream Debugger', version: Constants.expoConfig?.version ?? null },
-  });
-  const name = `session-${new Date(sessionStore.get().startedAt).toISOString().replace(/[:.]/g, '-')}.json`;
-  if (Platform.OS === 'web') {
-    const blob = new Blob([json], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  } else {
-    await Share.share({ title: name, message: json });
-  }
+function notify(title: string, message: string) {
+  if (Platform.OS === 'web') window.alert(`${title}\n\n${message}`);
+  else Alert.alert(title, message);
 }
+
+// Share report: one HTML file with the numbers, timeline and logs that opens
+// in any browser. Export JSON: the raw session, for scripts and Compare.
+async function exportSession(kind: ExportKind) {
+  if (!hasSession()) return notify('Nothing to export yet', 'Play a stream for a few seconds first.');
+  const r = await shareSession(kind);
+  if (r.error) notify('Could not export the session', r.error);
+}
+const shareReport = () => exportSession('report');
+const exportJson = () => exportSession('json');
 
 export default function TracksScreen() {
   const tk = useTokens();
@@ -245,7 +244,8 @@ function Toolbar({ tk, url, onLoad, compact }: { tk: Tokens; url: string; onLoad
           <Pressable onPress={() => router.push('/multiview')} accessibilityRole="button" style={[styles.secondary, { borderColor: tk.line }]}>
             <Text style={{ color: tk.text, fontSize: 13 }}>Multi-view</Text>
           </Pressable>
-          <IconBtn tk={tk} icon="share-outline" label="Export session" onPress={exportSession} />
+          <IconBtn tk={tk} icon="share-outline" label="Share report" onPress={shareReport} />
+          <IconBtn tk={tk} icon="code-download-outline" label="Export JSON" onPress={exportJson} />
           <IconBtn tk={tk} icon="options-outline" label="Settings" onPress={() => router.push('/settings')} />
         </>
       )}
@@ -287,7 +287,8 @@ function MoreMenu({ tk, top }: { tk: Tokens; top: number }) {
         <View accessibilityRole="menu" style={[styles.menu, { top, backgroundColor: tk.surface, borderColor: tk.line }]}>
           {item('git-compare-outline', 'Compare sessions', () => router.push('/compare'))}
           {item('grid-outline', 'Multi-view', () => router.push('/multiview'))}
-          {item('share-outline', 'Export session', exportSession)}
+          {item('share-outline', 'Share report', shareReport)}
+          {item('code-download-outline', 'Export JSON', exportJson)}
         </View>
       </Modal>
     </>

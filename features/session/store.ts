@@ -142,20 +142,20 @@ class SessionStore {
   }
 
   /** Session export. `meta` says where it was recorded, for bug reports. */
+  toExport(meta: Record<string, unknown> = {}) {
+    return {
+      format: 'stream-debugger-session' as const,
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      platform: Platform.OS as string,
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+      ...meta,
+      ...this.session,
+    };
+  }
+
   toJSON(meta: Record<string, unknown> = {}) {
-    return JSON.stringify(
-      {
-        format: 'stream-debugger-session',
-        version: 2,
-        exportedAt: new Date().toISOString(),
-        platform: Platform.OS,
-        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
-        ...meta,
-        ...this.session,
-      },
-      null,
-      2,
-    );
+    return JSON.stringify(this.toExport(meta), null, 2);
   }
 }
 

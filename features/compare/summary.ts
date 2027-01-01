@@ -127,14 +127,23 @@ export function summarize(s: SessionLike, meta: { name?: string; platform?: stri
   };
 }
 
+/** Pull the session export out of a report file. Null when the text isn't a report. */
+export function extractReportJson(text: string): string | null {
+  const m = /<script type="application\/json" id="stream-debugger-session">([\s\S]*?)<\/script>/.exec(text);
+  return m ? m[1] : null;
+}
+
 /**
- * Read a file written by Export session. Returns its summary, or an error
+ * Read a file written by Export session (JSON) or Share report (HTML). Returns its summary, or an error
  * that says what was wrong with it.
  */
 export function parseSessionFile(text: string): { summary: SessionSummary } | { error: string } {
+  // A session report (HTML) carries the same export inside it.
+  const embedded = /^\s*</.test(text) ? extractReportJson(text) : null;
+  if (/^\s*</.test(text) && embedded === null) return { error: 'This HTML file is not a Stream Debugger session report.' };
   let data: any;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(embedded ?? text);
   } catch {
     return { error: 'This is not valid JSON.' };
   }
