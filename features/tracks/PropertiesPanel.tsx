@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 're
 
 import { StreamMetadata } from '@/components/StreamMetadata';
 import { darkTheme, lightTheme } from '@/constants/appTheme';
+import { summarizeGops } from '@/features/session/keyframes';
 import { useSession } from '@/features/session/store';
 import { VARIANT_MEDIA_LABEL, variantMedia } from '@/features/session/manifest';
 import type { Session, Variant } from '@/features/session/types';
@@ -44,6 +45,8 @@ export function propertyRows(s: Session): { k: string; v: string; bad?: boolean 
   // lands): average the buffer-growth estimate over the last 10 s.
   const recentEst = s.samples.slice(-20).filter((x) => x.estThroughput);
   const est = recentEst.length ? recentEst.reduce((a, x) => a + (x.estThroughput as number), 0) / recentEst.length : null;
+  const gops = s.frames.length ? summarizeGops(s.frames) : null;
+  const longGops = gops ? gops.gaps.filter((g) => g.long).length : 0;
   return [
     { k: 'Engine', v: p.engine || '–' },
     { k: 'Video', v: [p.videoCodec, p.width && p.height ? `${p.width}×${p.height}` : null, p.frameRate ? `${p.frameRate} fps` : null].filter(Boolean).join(' · ') || '–' },
@@ -54,6 +57,7 @@ export function propertyRows(s: Session): { k: string; v: string; bad?: boolean 
     { k: 'Forward buffer', v: current ? `${current.buffer.toFixed(1)} s` : '–' },
     { k: 'Position', v: current ? `${fmtClock(current.mediaTime, true)}${p.duration ? ` / ${fmtClock(p.duration, true)}` : p.isLive ? ' · live' : ''}` : '–' },
     { k: 'Startup', v: p.startupMs != null ? `${p.startupMs} ms` : '–' },
+    ...(gops?.median != null ? [{ k: 'Keyframe interval', v: `${gops.median.toFixed(2)} s${longGops ? ` · ${longGops} long gaps` : ''}`, bad: longGops > 0 }] : []),
     { k: 'Dropped frames', v: p.totalFrames != null ? `${p.droppedFrames ?? 0} / ${p.totalFrames.toLocaleString()}` : '–', bad: !!p.droppedFrames },
     { k: 'Stalls', v: s.stalls.length ? `${s.stalls.length} · ${stalled.toFixed(2)} s total` : '0', bad: s.stalls.length > 0 },
     ...(current?.latency != null ? [{ k: 'Live latency', v: `${current.latency.toFixed(1)} s behind live edge` }] : []),
