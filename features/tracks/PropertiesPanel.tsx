@@ -3,6 +3,8 @@ import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 're
 
 import { StreamMetadata } from '@/components/StreamMetadata';
 import { darkTheme, lightTheme } from '@/constants/appTheme';
+import { summarizeGops } from '@/features/session/keyframes';
+import { fmtDrift, latencyLevel, latencyStats } from '@/features/latency/stats';
 import { useSession } from '@/features/session/store';
 import { VARIANT_MEDIA_LABEL, variantMedia } from '@/features/session/manifest';
 import type { Session, Variant } from '@/features/session/types';
@@ -44,6 +46,8 @@ export function propertyRows(s: Session): { k: string; v: string; bad?: boolean 
   // lands): average the buffer-growth estimate over the last 10 s.
   const recentEst = s.samples.slice(-20).filter((x) => x.estThroughput);
   const est = recentEst.length ? recentEst.reduce((a, x) => a + (x.estThroughput as number), 0) / recentEst.length : null;
+  const gops = s.frames.length ? summarizeGops(s.frames) : null;
+  const longGops = gops ? gops.gaps.filter((g) => g.long).length : 0;
   return [
     { k: 'Engine', v: p.engine || '–' },
     { k: 'Video', v: [p.videoCodec, p.width && p.height ? `${p.width}×${p.height}` : null, p.frameRate ? `${p.frameRate} fps` : null].filter(Boolean).join(' · ') || '–' },
@@ -54,13 +58,33 @@ export function propertyRows(s: Session): { k: string; v: string; bad?: boolean 
     { k: 'Forward buffer', v: current ? `${current.buffer.toFixed(1)} s` : '–' },
     { k: 'Position', v: current ? `${fmtClock(current.mediaTime, true)}${p.duration ? ` / ${fmtClock(p.duration, true)}` : p.isLive ? ' · live' : ''}` : '–' },
     { k: 'Startup', v: p.startupMs != null ? `${p.startupMs} ms` : '–' },
+    ...(gops?.median != null ? [{ k: 'Keyframe interval', v: `${gops.median.toFixed(2)} s${longGops ? ` · ${longGops} long gaps` : ''}`, bad: longGops > 0 }] : []),
     { k: 'Dropped frames', v: p.totalFrames != null ? `${p.droppedFrames ?? 0} / ${p.totalFrames.toLocaleString()}` : '–', bad: !!p.droppedFrames },
     { k: 'Stalls', v: s.stalls.length ? `${s.stalls.length} · ${stalled.toFixed(2)} s total` : '0', bad: s.stalls.length > 0 },
-    ...(current?.latency != null ? [{ k: 'Live latency', v: `${current.latency.toFixed(1)} s behind live edge` }] : []),
+    ...latencyRows(s),
     ...(s.markers.length ? [{ k: 'Ad markers', v: `${s.markers.length} · ${s.markers.filter((m) => m.kind === 'scte35-out' || m.kind === 'cue-out' || m.kind === 'interstitial').length} breaks` }] : []),
     // CMCD is a web-only setting; elsewhere the row would only say it's off.
     ...(p.cmcd || Platform.OS === 'web' ? [{ k: 'CMCD', v: p.cmcd ? 'on · keys per request in the requests table' : 'off · turn on in settings' }] : []),
   ];
+}
+
+/** Live latency now, against the target, and over the whole session. */
+function latencyRows(s: Session): { k: string; v: string; bad?: boolean }[] {
+  const current = s.samples[s.samples.length - 1];
+  if (current?.latency == null) return [];
+  const target = s.props.latencyTarget ?? null;
+  const st = latencyStats(s.samples, target);
+  const now = [
+    `${current.latency.toFixed(1)} s behind live edge`,
+    target ? `target ${target.toFixed(1)} s${s.props.latencyTargetSource ? ` (${s.props.latencyTargetSource})` : ''}` : null,
+    st ? fmtDrift(st.driftPerMin) : null,
+  ];
+  const rows = [{ k: 'Live latency', v: now.filter(Boolean).join(' · '), bad: latencyLevel(current.latency, target) === 'bad' }];
+  if (st) {
+    const over = st.overTarget !== null ? ` · ${Math.round(st.overTarget * 100)}% past target` : '';
+    rows.push({ k: 'Latency range', v: `min ${st.min.toFixed(1)} · avg ${st.avg.toFixed(1)} · p95 ${st.p95.toFixed(1)} · max ${st.max.toFixed(1)} s${over}`, bad: false });
+  }
+  return rows;
 }
 
 export const PropertiesTable = memo(function PropertiesTable({ tk }: { tk: Tokens }) {

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 
 import { fetchHLSManifest } from '@/config/streams';
+import { latencyLevel, liveTargetFromPlaylist, type LatencyLevel } from '@/features/latency/stats';
 
 import { describeFailure, type RequestKind } from './errors';
 import { matchVariant, parseVariants, resolveUrl } from './manifest';
@@ -38,6 +39,7 @@ export function useSessionRecorder(player: any, url: string) {
     let lastVariant: number | null = null;
     let cancelled = false;
     let prevBuffered: { at: number; end: number } | null = null;
+    let latencyState: LatencyLevel = 'ok';
     const nativeEstimate = Platform.OS !== 'web';
 
     s.log('load', `Load ${url}`);
@@ -74,6 +76,13 @@ export function useSessionRecorder(player: any, url: string) {
       const handle = (text: string) => {
         const found = parseMediaPlaylistMarkers(text);
         if (found.length) s.addMarkers(found);
+        // Native players don't report their target latency; take it from the
+        // playlist the same way they do.
+        const target = liveTargetFromPlaylist(text);
+        const p = s.get().props;
+        if (target && p.latencyTargetSource !== 'hls.js' && (p.latencyTarget !== target.seconds || p.latencyTargetSource !== target.source)) {
+          s.setProps({ latencyTarget: target.seconds, latencyTargetSource: target.source });
+        }
         const live = !text.includes('#EXT-X-ENDLIST');
         if (live && !cancelled) {
           const td = Number(/#EXT-X-TARGETDURATION:(\d+(?:\.\d+)?)/.exec(text)?.[1]) || 6;
@@ -162,7 +171,30 @@ export function useSessionRecorder(player: any, url: string) {
       if (Platform.OS === 'web') s.setProps({ engine: player.engine || 'web', cmcd: !!player.cmcdEnabled });
     });
 
-    on('timeUpdate', ({ currentTime, bufferedPosition, currentOffsetFromLive, currentLiveTimestamp }: { currentTime: number; bufferedPosition: number; currentOffsetFromLive?: number | null; currentLiveTimestamp?: number | null }) => {
+    // Dropped frames as marks on the timeline: the player only reports a
+    // running total, so record how much it grew since the last reading.
+    // The total goes back to 0 when the player reloads the source.
+    let lastDropped: number | null = null;
+    let dropsLogged = 0;
+    const noteDropped = (total: number) => {
+      if (lastDropped !== null && total > lastDropped) {
+        const count = total - lastDropped;
+        s.addDrop({ t: s.now(), count });
+        // A burst is worth a line in Events; a frame here and there isn't.
+        if (count >= 5 && dropsLogged < 50) {
+          dropsLogged++;
+          s.log('status', `Dropped ${count} frames`, 'warn');
+        }
+      }
+      lastDropped = total;
+    };
+
+    on('timeUpdate', ({ currentTime, bufferedPosition, currentOffsetFromLive, currentLiveTimestamp, targetOffsetFromLive }: { currentTime: number; bufferedPosition: number; currentOffsetFromLive?: number | null; currentLiveTimestamp?: number | null; targetOffsetFromLive?: number | null }) => {
+      // Web (hls.js) reports the target it's holding; it rises after stalls.
+      if (typeof targetOffsetFromLive === 'number' && Number.isFinite(targetOffsetFromLive) && targetOffsetFromLive > 0) {
+        const rounded = Math.round(targetOffsetFromLive * 10) / 10;
+        if (s.get().props.latencyTarget !== rounded) s.setProps({ latencyTarget: rounded, latencyTargetSource: 'hls.js' });
+      }
       const props = s.get().props;
       if (currentTime > 0) markStarted();
       // videoTrackChange can also fire before we subscribe; read the track
@@ -182,6 +214,22 @@ export function useSessionRecorder(player: any, url: string) {
         if (added > 0 && dt > 0.1) estThroughput = (added * props.bitrate) / dt;
       }
       prevBuffered = { at: now, end: bufferedPosition ?? 0 };
+      const latency = typeof currentOffsetFromLive === 'number' && Number.isFinite(currentOffsetFromLive) ? currentOffsetFromLive : null;
+      // Note on the Events tab when the player falls well behind its target,
+      // and when it's back. Only the far end logs, so normal wobble stays quiet.
+      // A drop back to "warn" keeps the bad state, so it logs once per episode.
+      const level = latencyLevel(latency, props.latencyTarget);
+      if (latency !== null) {
+        if (level === 'bad' && latencyState !== 'bad') {
+          s.log('status', `Fell ${latency.toFixed(1)} s behind live (target ${props.latencyTarget} s)`, 'warn');
+          latencyState = 'bad';
+        } else if (latencyState === 'bad' && level === 'ok') {
+          s.log('status', `Back to ${latency.toFixed(1)} s behind live`);
+          latencyState = 'ok';
+        } else if (latencyState !== 'bad') {
+          latencyState = level;
+        }
+      }
       s.addSample({
         t: s.now(),
         mediaTime: currentTime,
@@ -189,11 +237,12 @@ export function useSessionRecorder(player: any, url: string) {
         bitrate: props.bitrate,
         variant: lastVariant,
         estThroughput,
-        latency: typeof currentOffsetFromLive === 'number' && Number.isFinite(currentOffsetFromLive) ? currentOffsetFromLive : null,
+        latency,
         liveTs: typeof currentLiveTimestamp === 'number' && Number.isFinite(currentLiveTimestamp) ? currentLiveTimestamp : null,
       });
       const q = player.playbackQuality as { dropped: number; total: number } | null | undefined;
       if (q && q.total !== props.totalFrames) s.setProps({ droppedFrames: q.dropped, totalFrames: q.total });
+      if (q) noteDropped(q.dropped);
     });
 
     // Web-only (hls.js) events.
@@ -240,6 +289,16 @@ export function useSessionRecorder(player: any, url: string) {
       }
     });
 
+    // Web (hls.js): keyframes read from each video chunk as it's buffered.
+    const notIndependent = new Set<number>();
+    on('keyframes', (d: { sn: number | string; level: number; start: number; end: number; frames: number; keyframes: number[]; independent: boolean }) => {
+      s.addFrames({ sn: d.sn, variant: d.level, start: d.start, end: d.end, frames: d.frames, keyframes: d.keyframes, independent: d.independent });
+      if (!d.independent && !notIndependent.has(d.level)) {
+        notIndependent.add(d.level);
+        s.log('segment', `Segment ${d.sn} (variant ${d.level}) doesn't start on a keyframe, so it can't be decoded on its own`, 'warn');
+      }
+    });
+
     on('markers', ({ markers }: { markers: import('./types').Marker[] }) => s.addMarkers(markers));
 
     on('hlsError', ({ fatal, details, message }: { fatal: boolean; details: string; message?: string }) => {
@@ -268,6 +327,7 @@ export function useSessionRecorder(player: any, url: string) {
       const p = s.get().props;
       const total = rendered + dropped + skipped;
       if (p.totalFrames !== total || p.droppedFrames !== dropped) s.setProps({ droppedFrames: dropped, totalFrames: total });
+      noteDropped(dropped);
     });
 
     const playTimer = setTimeout(() => {

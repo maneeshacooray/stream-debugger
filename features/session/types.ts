@@ -62,6 +62,29 @@ export interface Marker {
   duration: number | null;
 }
 
+/**
+ * Frames in one chunk of video appended to the buffer, read from its fMP4
+ * sample table. Only the web player (hls.js) hands us the bytes.
+ */
+export interface SegmentFrames {
+  sn: number | string;
+  variant: number | null;
+  /** Media time of the chunk's first and last decode time, seconds. */
+  start: number;
+  end: number;
+  frames: number;
+  /** Media times of the keyframes (sync samples), seconds. */
+  keyframes: number[];
+  /** Whether the chunk starts on a keyframe. One that doesn't can't be decoded on its own. */
+  independent: boolean;
+}
+
+/** Frames the decoder dropped since the previous sample. */
+export interface FrameDrop {
+  t: number; // seconds since session start
+  count: number;
+}
+
 export interface Stall {
   start: number; // seconds since session start
   end: number | null; // null while still stalled
@@ -92,6 +115,10 @@ export interface PlayerProps {
   totalFrames: number | null;
   /** Whether this load sends CMCD with its requests. */
   cmcd: boolean;
+  /** Latency the player aims to hold behind the live edge, seconds (live only). */
+  latencyTarget?: number | null;
+  /** Where latencyTarget came from: hls.js, PART-HOLD-BACK, HOLD-BACK or 3 × target duration. */
+  latencyTargetSource?: string | null;
 }
 
 export interface Session {
@@ -103,5 +130,7 @@ export interface Session {
   stalls: Stall[];
   events: SessionEvent[];
   markers: Marker[];
+  frames: SegmentFrames[];
+  drops: FrameDrop[];
   props: PlayerProps;
 }

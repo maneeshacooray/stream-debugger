@@ -1,9 +1,11 @@
 import React, { createContext, memo, useContext, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 
+import { summarizeGops, type GopSummary } from '@/features/session/keyframes';
+import { latencyLevel } from '@/features/latency/stats';
 import { useSession } from '@/features/session/store';
 import { variantMedia } from '@/features/session/manifest';
-import type { Marker, Sample, SegmentLoad, SessionEvent, Stall, Variant } from '@/features/session/types';
+import type { FrameDrop, Marker, Sample, SegmentFrames, SegmentLoad, SessionEvent, Stall, Variant } from '@/features/session/types';
 
 import { fmtClock, mono, type Tokens } from './tokens';
 import { Text } from './Text';
@@ -42,6 +44,14 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
   const stalls = useSession((s) => s.stalls);
   const variants = useSession((s) => s.variants);
   const markers = useSession((s) => s.markers);
+  const frames = useSession((s) => s.frames);
+  const drops = useSession((s) => s.drops);
+  const engine = useSession((s) => s.props.engine);
+  const framesReported = useSession((s) => s.props.totalFrames !== null);
+  const gops = useMemo(() => summarizeGops(frames), [frames]);
+  const mediaT = useMemo(() => mediaToSession(samples), [samples]);
+  const dropTotal = drops.reduce((n, d) => n + d.count, 0);
+  const latencyTarget = useSession((s) => s.props.latencyTarget ?? null);
   const problems = useSession((s) => s.events).filter((e) => e.level !== 'info' && e.kind === 'error');
   const hasLatency = samples.some((s) => s.latency !== null);
   const [width, setWidth] = useState(0);
@@ -129,14 +139,28 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
         <Track tk={tk} label="Stalls" height={22}>
           <StallMarks tk={tk} stalls={stalls} x={x} t0={t0} t1={t1} now={t1} />
         </Track>
+        <Track tk={tk} label="Keyframes" sub={gopLabel(gops)} height={22}>
+          {frames.length === 0 ? (
+            <Text style={{ color: tk.text3, fontSize: 11, paddingTop: 4 }}>
+              {engine && !engine.startsWith('hls.js') ? 'Keyframes need the hls.js web player' : 'Waiting for video'}
+            </Text>
+          ) : (
+            <KeyframeMarks tk={tk} frames={frames} gops={gops} mediaT={mediaT} x={x} t0={t0} t1={t1} />
+          )}
+        </Track>
+        {(framesReported || drops.length > 0) && (
+          <Track tk={tk} label="Dropped" sub={`${dropTotal.toLocaleString()} frames`} height={22}>
+            <DropMarks tk={tk} drops={drops} x={x} t0={t0} t1={t1} h={22} />
+          </Track>
+        )}
         {problems.length > 0 && (
           <Track tk={tk} label="Errors" sub={`${problems.length} · tap Events`} height={22}>
             <ErrorMarks tk={tk} events={problems} x={x} t0={t0} t1={t1} />
           </Track>
         )}
         {hasLatency && (
-          <Track tk={tk} label="Latency" sub="s behind live" height={compact ? 34 : 40}>
-            <LatencyMarks tk={tk} samples={samples} x={x} t0={t0} t1={t1} h={compact ? 34 : 40} />
+          <Track tk={tk} label="Latency" sub={latencyTarget ? `target ${latencyTarget.toFixed(1)} s` : 's behind live'} height={compact ? 34 : 40}>
+            <LatencyMarks tk={tk} samples={samples} target={latencyTarget} x={x} t0={t0} t1={t1} h={compact ? 34 : 40} />
           </Track>
         )}
         {markers.length > 0 && (
@@ -340,8 +364,8 @@ function ErrorMarks({ tk, events, x, t0, t1 }: MarkProps & { events: SessionEven
   );
 }
 
-function LatencyMarks({ tk, samples, x, t0, t1, h }: MarkProps & { samples: Sample[]; h: number }) {
-  let max = 4;
+function LatencyMarks({ tk, samples, target, x, t0, t1, h }: MarkProps & { samples: Sample[]; target: number | null; h: number }) {
+  let max = Math.max(4, (target ?? 0) * 1.5);
   for (const s of samples) if (s.latency !== null && s.t >= t0) max = Math.max(max, s.latency);
   const buckets = new Map<number, number>();
   for (const s of samples) {
@@ -350,14 +374,110 @@ function LatencyMarks({ tk, samples, x, t0, t1, h }: MarkProps & { samples: Samp
     buckets.set(k, Math.max(buckets.get(k) ?? 0, s.latency));
   }
   const last = [...samples].reverse().find((s) => s.latency !== null);
+  const y = (v: number) => (v / max) * (h - 4);
+  // Neutral within reach of the target, amber past it, red far behind.
+  const color = (v: number) => {
+    const l = latencyLevel(v, target);
+    return l === 'bad' ? tk.bad : l === 'warn' ? tk.warn : tk.bar;
+  };
   return (
     <>
       {[...buckets.entries()].map(([k, v]) => (
-        <View key={k} style={{ position: 'absolute', left: k * 3, width: 3, bottom: 0, height: Math.max(1, (v / max) * (h - 4)), backgroundColor: tk.bar }} />
+        <View key={k} style={{ position: 'absolute', left: k * 3, width: 3, bottom: 0, height: Math.max(1, y(v)), backgroundColor: color(v) }} />
       ))}
+      {target ? <View style={{ position: 'absolute', left: 0, right: 0, bottom: y(target), height: 1, backgroundColor: tk.text3, opacity: 0.6 }} /> : null}
       <Text style={{ position: 'absolute', right: 4, top: 2, fontFamily: mono, fontSize: 10, color: tk.text3 }}>
         {last?.latency != null ? `${last.latency.toFixed(1)} s now · ${Math.round(max)} s max` : ''}
       </Text>
+    </>
+  );
+}
+
+/**
+ * Maps a media time to the session time it played (or will play) at, from
+ * the sample nearest in media time. Built once per samples update.
+ */
+function mediaToSession(samples: Sample[]): (m: number) => number | null {
+  if (samples.length === 0) return () => null;
+  const byMedia = samples.map((s) => [s.mediaTime, s.t] as const).sort((a, b) => a[0] - b[0]);
+  return (m) => {
+    let lo = 0;
+    let hi = byMedia.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (byMedia[mid][0] < m) lo = mid + 1;
+      else hi = mid;
+    }
+    const a = byMedia[lo];
+    const b = byMedia[Math.max(0, lo - 1)];
+    const best = Math.abs(b[0] - m) < Math.abs(a[0] - m) ? b : a;
+    return best[1] + (m - best[0]);
+  };
+}
+
+function gopLabel(g: GopSummary): string | undefined {
+  if (g.median === null) return undefined;
+  const long = g.gaps.filter((x) => x.long).length;
+  return `GOP ${g.median.toFixed(1)} s${long ? ` · ${long} long` : ''}`;
+}
+
+const warnFill = (tk: Tokens) => (tk.isDark ? 'rgba(224,165,75,0.35)' : 'rgba(154,91,0,0.25)');
+
+/**
+ * Keyframes as thin ticks, long gaps between them shaded amber, and an amber
+ * notch where a segment starts without a keyframe. A long gap is where a
+ * quality switch or a seek has to wait, so it often sits right before a stall.
+ */
+function KeyframeMarks({ tk, frames, gops, mediaT, x, t0, t1 }: MarkProps & { frames: SegmentFrames[]; gops: GopSummary; mediaT: (m: number) => number | null }) {
+  // One tick per 2 px, so a long session doesn't create thousands of Views.
+  const ticks = new Set<number>();
+  const notches = new Set<number>();
+  for (const f of frames) {
+    for (const k of f.keyframes) {
+      const t = mediaT(k);
+      if (t !== null && t >= t0 && t <= t1) ticks.add(Math.floor(x(t) / 2));
+    }
+    if (!f.independent) {
+      const t = mediaT(f.start);
+      if (t !== null && t >= t0 && t <= t1) notches.add(Math.floor(x(t) / 3));
+    }
+  }
+  return (
+    <>
+      {gops.gaps.map((g, i) => {
+        if (!g.long) return null;
+        const a = mediaT(g.from);
+        const b = mediaT(g.to);
+        if (a === null || b === null || b < t0 || a > t1) return null;
+        const left = Math.max(0, x(a));
+        return <View key={`g${i}`} style={{ position: 'absolute', left, width: Math.max(3, Math.min(x(t1), x(b)) - left), top: 5, height: 12, backgroundColor: warnFill(tk) }} />;
+      })}
+      {[...ticks].map((k) => (
+        <View key={`k${k}`} style={{ position: 'absolute', left: k * 2, width: 1.5, top: 4, height: 14, backgroundColor: tk.text2 }} />
+      ))}
+      {[...notches].map((k) => (
+        <View key={`n${k}`} style={{ position: 'absolute', left: k * 3, width: 3, top: 2, height: 6, backgroundColor: tk.warn }} />
+      ))}
+    </>
+  );
+}
+
+function DropMarks({ tk, drops, x, t0, t1, h }: MarkProps & { drops: FrameDrop[]; h: number }) {
+  const buckets = new Map<number, number>();
+  for (const d of drops) {
+    if (d.t < t0 || d.t > t1) continue;
+    const k = Math.floor(x(d.t) / 3);
+    buckets.set(k, (buckets.get(k) ?? 0) + d.count);
+  }
+  if (buckets.size === 0) return null;
+  const max = Math.max(...buckets.values());
+  // Log scale: a burst of 60 stands out, but a single frame still shows.
+  const height = (n: number) => Math.max(3, (Math.log2(n + 1) / Math.log2(max + 1)) * (h - 6));
+  return (
+    <>
+      {[...buckets.entries()].map(([k, n]) => (
+        <View key={k} style={{ position: 'absolute', left: k * 3, width: 3, bottom: 3, height: height(n), backgroundColor: tk.bad }} />
+      ))}
     </>
   );
 }

@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 
 import { streamStorage } from '@/config/streams';
 import { describeFailure, HLS_ERROR_TEXT, type RequestKind } from '@/features/session/errors';
+import { keyframeTimes, parseChunkFrames } from '@/features/session/keyframes';
 import { cueMarker, markerFromDateRange, splitCmcdUrl } from '@/features/session/markers';
 import type { Marker } from '@/features/session/types';
 
@@ -113,6 +114,11 @@ export class WebStreamVideoPlayer {
   }
 
   // -- read-only playback info --
+
+  /** Mirrors expo-video's `playing`: true while the video is actually playing. */
+  get playing(): boolean {
+    return !!this.video && !this.video.paused && !this.video.ended;
+  }
 
   get currentTime(): number {
     return this.video?.currentTime ?? 0;
@@ -334,6 +340,7 @@ export class WebStreamVideoPlayer {
       currentTime: this.currentTime,
       currentLiveTimestamp: this.hls?.playingDate ? this.hls.playingDate.getTime() : null,
       currentOffsetFromLive: this.isLive ? this.computeLiveOffset() : null,
+      targetOffsetFromLive: this.isLive ? this.targetLiveOffset() : null,
       bufferedPosition: this.bufferedPosition,
     });
   };
@@ -357,11 +364,45 @@ export class WebStreamVideoPlayer {
     }
   }
 
+  /**
+   * Seconds behind the live edge. hls.js estimates the edge from the last
+   * playlist plus the time since it loaded (Hls.latency). The browser's own
+   * HLS (Safari) only gives the seekable range, whose end is the edge it will
+   * play to.
+   */
   private computeLiveOffset(): number | null {
-    if (this.hls?.liveSyncPosition != null && this.video) {
-      return Math.max(0, this.hls.liveSyncPosition - this.video.currentTime);
+    const video = this.video;
+    if (!video) return null;
+    if (this.hls) {
+      const latency = this.hls.latency;
+      return typeof latency === 'number' && Number.isFinite(latency) ? Math.max(0, latency) : null;
     }
-    return null;
+    const seekable = video.seekable;
+    if (!seekable || seekable.length === 0) return null;
+    try {
+      return Math.max(0, seekable.end(seekable.length - 1) - video.currentTime);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The latency hls.js aims to hold; it raises it after stalls. */
+  private targetLiveOffset(): number | null {
+    const target = this.hls?.targetLatency;
+    return typeof target === 'number' && Number.isFinite(target) && target > 0 ? target : null;
+  }
+
+  /** Jump to the live sync point (hls.js), or near the end of the seekable range. */
+  seekToLive() {
+    const video = this.video;
+    if (!video) return;
+    const sync = this.hls?.liveSyncPosition;
+    if (typeof sync === 'number' && Number.isFinite(sync)) {
+      this.seek(sync);
+      return;
+    }
+    const seekable = video.seekable;
+    if (seekable && seekable.length > 0) this.seek(Math.max(0, seekable.end(seekable.length - 1) - 3));
   }
 
   private loadSource() {
@@ -459,6 +500,34 @@ export class WebStreamVideoPlayer {
           // Convert from performance.now() to epoch ms so the recorder can
           // place the request on the session clock.
           startedAt: Date.now() - (performance.now() - st.loading.start),
+        });
+      });
+
+      // Keyframes for the Keyframes track: read the sample flags of each
+      // video chunk as it goes into the buffer. By now hls.js has set the
+      // chunk's decode-time range, which places the frames in media time.
+      hls.on(Hls.Events.BUFFER_APPENDING, (_event, data) => {
+        if (data.parent !== 'main' || (data.type !== 'video' && data.type !== 'audiovideo')) return;
+        const seg = data.part ?? data.frag;
+        const es = seg.elementaryStreams.video ?? seg.elementaryStreams.audiovideo;
+        const start = es && Number.isFinite(es.startDTS) ? es.startDTS : seg.start;
+        const end = es && Number.isFinite(es.endDTS) ? es.endDTS : seg.start + seg.duration;
+        let chunk: ReturnType<typeof parseChunkFrames>;
+        try {
+          chunk = parseChunkFrames(data.data);
+        } catch {
+          return; // not fMP4 we can read; the track just stays empty
+        }
+        if (!chunk || chunk.frames === 0) return;
+        const keyframes = keyframeTimes(chunk, start, end);
+        this.emit('keyframes', {
+          sn: data.part ? `${data.frag.sn}.${data.part.index}` : data.frag.sn,
+          level: data.frag.level,
+          start,
+          end,
+          frames: chunk.frames,
+          keyframes,
+          independent: chunk.keyTicks[0] === 0,
         });
       });
 

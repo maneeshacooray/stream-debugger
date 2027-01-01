@@ -5,6 +5,7 @@ import { Alert, BackHandler, Keyboard, Modal, Platform, Pressable, ScrollView, S
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type StreamConfig, useStreamConfig } from '@/config/streams';
+import { usePauseWhenUnfocused } from '@/hooks/usePauseWhenUnfocused';
 import { useStreamVideoPlayer } from '@/hooks/useStreamVideoPlayer';
 import { useResponsive } from '@/hooks/useResponsive';
 import { hasSession, type ExportKind } from '@/features/report/export';
@@ -79,6 +80,8 @@ export default function TracksScreen() {
 
   const player = useStreamVideoPlayer(url || null);
   useSessionRecorder(player, url);
+  // Pause behind Settings, Compare and Multi-view; resume on return.
+  usePauseWhenUnfocused(url ? player : null);
 
   const load = useCallback(
     (next: string, id?: string) => {
