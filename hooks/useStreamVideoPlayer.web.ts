@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 
 import { streamStorage } from '@/config/streams';
 import { describeFailure, HLS_ERROR_TEXT, type RequestKind } from '@/features/session/errors';
+import { keyframeTimes, parseChunkFrames } from '@/features/session/keyframes';
 import { cueMarker, markerFromDateRange, splitCmcdUrl } from '@/features/session/markers';
 import type { Marker } from '@/features/session/types';
 
@@ -499,6 +500,34 @@ export class WebStreamVideoPlayer {
           // Convert from performance.now() to epoch ms so the recorder can
           // place the request on the session clock.
           startedAt: Date.now() - (performance.now() - st.loading.start),
+        });
+      });
+
+      // Keyframes for the Keyframes track: read the sample flags of each
+      // video chunk as it goes into the buffer. By now hls.js has set the
+      // chunk's decode-time range, which places the frames in media time.
+      hls.on(Hls.Events.BUFFER_APPENDING, (_event, data) => {
+        if (data.parent !== 'main' || (data.type !== 'video' && data.type !== 'audiovideo')) return;
+        const seg = data.part ?? data.frag;
+        const es = seg.elementaryStreams.video ?? seg.elementaryStreams.audiovideo;
+        const start = es && Number.isFinite(es.startDTS) ? es.startDTS : seg.start;
+        const end = es && Number.isFinite(es.endDTS) ? es.endDTS : seg.start + seg.duration;
+        let chunk: ReturnType<typeof parseChunkFrames>;
+        try {
+          chunk = parseChunkFrames(data.data);
+        } catch {
+          return; // not fMP4 we can read; the track just stays empty
+        }
+        if (!chunk || chunk.frames === 0) return;
+        const keyframes = keyframeTimes(chunk, start, end);
+        this.emit('keyframes', {
+          sn: data.part ? `${data.frag.sn}.${data.part.index}` : data.frag.sn,
+          level: data.frag.level,
+          start,
+          end,
+          frames: chunk.frames,
+          keyframes,
+          independent: chunk.keyTicks[0] === 0,
         });
       });
 

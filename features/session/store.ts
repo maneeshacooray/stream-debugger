@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { Platform } from 'react-native';
 
-import type { EventKind, Marker, PlayerProps, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
+import type { EventKind, FrameDrop, Marker, PlayerProps, SegmentFrames, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
 
 // One store for the whole playback session. Recorders push into it, the
 // screen reads from it through useSession(). Lists are capped so a long
@@ -11,6 +11,8 @@ import type { EventKind, Marker, PlayerProps, SegmentLoad, Session, SessionEvent
 const MAX_SAMPLES = 7200; // one hour at 2 Hz
 const MAX_SEGMENTS = 2000;
 const MAX_EVENTS = 2000;
+const MAX_FRAME_CHUNKS = 2000;
+const MAX_DROPS = 2000;
 
 const emptyProps = (): PlayerProps => ({
   engine: '',
@@ -46,6 +48,8 @@ class SessionStore {
     stalls: [],
     events: [],
     markers: [],
+    frames: [],
+    drops: [],
     props: emptyProps(),
   };
   private listeners = new Set<() => void>();
@@ -93,6 +97,8 @@ class SessionStore {
       stalls: [],
       events: [],
       markers: [],
+      frames: [],
+      drops: [],
       props: emptyProps(),
     });
   }
@@ -120,6 +126,21 @@ class SessionStore {
 
   addSegment(s: SegmentLoad) {
     this.set({ segments: push(this.session.segments, s, MAX_SEGMENTS) });
+  }
+
+  /**
+   * A video chunk went into the buffer. It replaces any chunk it overlaps,
+   * since hls.js flushes and refills the buffer on a quality switch and the
+   * timeline should show what was actually played.
+   */
+  addFrames(f: SegmentFrames) {
+    const kept = this.session.frames.filter((x) => x.end - 0.05 <= f.start || x.start >= f.end - 0.05);
+    kept.push(f);
+    this.set({ frames: kept.length > MAX_FRAME_CHUNKS ? kept.slice(kept.length - MAX_FRAME_CHUNKS) : kept });
+  }
+
+  addDrop(d: FrameDrop) {
+    this.set({ drops: push(this.session.drops, d, MAX_DROPS) });
   }
 
   startStall(t: number) {
