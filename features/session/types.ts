@@ -104,6 +104,10 @@ export interface PlayerProps {
   totalFrames: number | null;
   /** Whether this load sends CMCD with its requests. */
   cmcd: boolean;
+  /** Latency the player aims to hold behind the live edge, seconds (live only). */
+  latencyTarget?: number | null;
+  /** Where latencyTarget came from: hls.js, PART-HOLD-BACK, HOLD-BACK or 3 × target duration. */
+  latencyTargetSource?: string | null;
 }
 
 export interface Session {

@@ -1,6 +1,7 @@
 import React, { createContext, memo, useContext, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 
+import { latencyLevel } from '@/features/latency/stats';
 import { useSession } from '@/features/session/store';
 import { variantMedia } from '@/features/session/manifest';
 import type { Marker, NetworkChange, Sample, SegmentLoad, SessionEvent, Stall, Variant } from '@/features/session/types';
@@ -45,6 +46,7 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
   const markers = useSession((s) => s.markers);
   const network = useSession((s) => s.network);
   const throttled = wasThrottled(network);
+  const latencyTarget = useSession((s) => s.props.latencyTarget ?? null);
   const problems = useSession((s) => s.events).filter((e) => e.level !== 'info' && e.kind === 'error');
   const hasLatency = samples.some((s) => s.latency !== null);
   const [width, setWidth] = useState(0);
@@ -143,8 +145,8 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
           </Track>
         )}
         {hasLatency && (
-          <Track tk={tk} label="Latency" sub="s behind live" height={compact ? 34 : 40}>
-            <LatencyMarks tk={tk} samples={samples} x={x} t0={t0} t1={t1} h={compact ? 34 : 40} />
+          <Track tk={tk} label="Latency" sub={latencyTarget ? `target ${latencyTarget.toFixed(1)} s` : 's behind live'} height={compact ? 34 : 40}>
+            <LatencyMarks tk={tk} samples={samples} target={latencyTarget} x={x} t0={t0} t1={t1} h={compact ? 34 : 40} />
           </Track>
         )}
         {markers.length > 0 && (
@@ -350,8 +352,8 @@ function ErrorMarks({ tk, events, x, t0, t1 }: MarkProps & { events: SessionEven
   );
 }
 
-function LatencyMarks({ tk, samples, x, t0, t1, h }: MarkProps & { samples: Sample[]; h: number }) {
-  let max = 4;
+function LatencyMarks({ tk, samples, target, x, t0, t1, h }: MarkProps & { samples: Sample[]; target: number | null; h: number }) {
+  let max = Math.max(4, (target ?? 0) * 1.5);
   for (const s of samples) if (s.latency !== null && s.t >= t0) max = Math.max(max, s.latency);
   const buckets = new Map<number, number>();
   for (const s of samples) {
@@ -360,11 +362,18 @@ function LatencyMarks({ tk, samples, x, t0, t1, h }: MarkProps & { samples: Samp
     buckets.set(k, Math.max(buckets.get(k) ?? 0, s.latency));
   }
   const last = [...samples].reverse().find((s) => s.latency !== null);
+  const y = (v: number) => (v / max) * (h - 4);
+  // Neutral within reach of the target, amber past it, red far behind.
+  const color = (v: number) => {
+    const l = latencyLevel(v, target);
+    return l === 'bad' ? tk.bad : l === 'warn' ? tk.warn : tk.bar;
+  };
   return (
     <>
       {[...buckets.entries()].map(([k, v]) => (
-        <View key={k} style={{ position: 'absolute', left: k * 3, width: 3, bottom: 0, height: Math.max(1, (v / max) * (h - 4)), backgroundColor: tk.bar }} />
+        <View key={k} style={{ position: 'absolute', left: k * 3, width: 3, bottom: 0, height: Math.max(1, y(v)), backgroundColor: color(v) }} />
       ))}
+      {target ? <View style={{ position: 'absolute', left: 0, right: 0, bottom: y(target), height: 1, backgroundColor: tk.text3, opacity: 0.6 }} /> : null}
       <Text style={{ position: 'absolute', right: 4, top: 2, fontFamily: mono, fontSize: 10, color: tk.text3 }}>
         {last?.latency != null ? `${last.latency.toFixed(1)} s now · ${Math.round(max)} s max` : ''}
       </Text>

@@ -26,6 +26,8 @@ const emptyProps = (): PlayerProps => ({
   droppedFrames: null,
   totalFrames: null,
   cmcd: false,
+  latencyTarget: null,
+  latencyTargetSource: null,
 });
 
 function push<T>(list: T[], item: T, max: number): T[] {
