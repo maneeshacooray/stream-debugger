@@ -5,7 +5,7 @@
     "Manifest inspector: see an HLS or DASH stream's quality levels, which one is playing, and its segments with load times. Phones now have a Manifest tab too.",
     "Session report: share a session as one HTML file that opens in any browser. Compare on web can open it as well.",
     "Timeline tracks for dropped frames and, on web only, keyframes, with long gaps marked.",
-    "On web, the throttle and keyframes don't work yet in browsers that play HLS themselves, such as Safari and recent Chrome and Edge.",
+    "On web, recent Chrome and Edge show segments and variants again. They had switched to their own HLS player, which hides them.",
     "Playback pauses while Settings, Compare or Multi-view is open, and resumes when you come back.",
     "Android updates keep downloading in the background, with progress in a notification and, on Android 16 phones that support it, a status bar chip. This starts with the update after 1.9.0."
   ],
