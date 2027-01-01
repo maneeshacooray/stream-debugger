@@ -4,6 +4,8 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { EnhanceBadge } from '@/features/enhance/EnhanceBadge';
 import { enhanceSupported, toggleEnhance, useEnhanceLevel } from '@/features/enhance/store';
+import { ThrottleBadge, ThrottleMenu } from '@/features/throttle/ThrottleControls';
+import { throttleSupported, useThrottle } from '@/features/throttle/store';
 
 import { GoLiveButton, LatencyMeter } from './LatencyMeter';
 import { LiveGraph, useLiveGraphPref } from './LiveGraph';
@@ -20,7 +22,8 @@ interface Props {
 }
 
 // The video plus small controls: stats overlay, enhance on/off (the level
-// is set in Settings > Display), the live buffer/bitrate graph, zoom reset
+// is set in Settings > Display), network throttle presets (Custom is set in
+// Settings > Debugging), the live buffer/bitrate graph, zoom reset
 // (while zoomed) and fullscreen. On live streams the graph toggle also shows
 // the latency meter (hidden under the stats overlay, which lists latency
 // itself), and Go live appears once playback drifts behind. In fullscreen
@@ -32,6 +35,8 @@ export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onTo
   const [scale, setScale] = useState(1);
   const zoom = useRef<ZoomHandle>(null);
   const enhance = useEnhanceLevel();
+  const throttle = useThrottle().current;
+  const [netMenu, setNetMenu] = useState(false);
   const showOverlay = overlay ?? immersive;
 
   return (
@@ -41,6 +46,7 @@ export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onTo
       {graph && player && <LiveGraph />}
       {graph && player && !showOverlay && <LatencyMeter />}
       {player && <EnhanceBadge level={enhance} />}
+      {player && throttleSupported && <ThrottleBadge top={enhance === 'off' ? 8 : 34} />}
       <View style={styles.controls} pointerEvents="box-none">
         {player && <GoLiveButton player={player} style={[styles.btn, styles.zoomBtn]} />}
         {scale > 1.01 && (
@@ -56,6 +62,11 @@ export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onTo
             <Ionicons name={enhance === 'off' ? 'sparkles-outline' : 'sparkles'} size={16} color="#fff" />
           </Pressable>
         )}
+        {throttleSupported && (
+          <Pressable onPress={() => setNetMenu(!netMenu)} accessibilityRole="button" accessibilityLabel={throttle ? `Network throttle ${throttle.label}` : 'Network throttle off'} style={styles.btn}>
+            <Ionicons name={throttle ? 'cellular' : 'cellular-outline'} size={16} color={throttle ? '#ffd27a' : '#fff'} />
+          </Pressable>
+        )}
         <Pressable onPress={() => setGraph(!graph)} accessibilityRole="button" accessibilityLabel={graph ? 'Hide buffer and bitrate graph' : 'Show buffer and bitrate graph'} style={styles.btn}>
           <Ionicons name={graph ? 'pulse' : 'pulse-outline'} size={16} color="#fff" />
         </Pressable>
@@ -63,6 +74,7 @@ export const PlayerPane = memo(function PlayerPane({ tk, player, immersive, onTo
           <Ionicons name={immersive ? 'contract' : 'expand'} size={16} color="#fff" />
         </Pressable>
       </View>
+      {netMenu && <ThrottleMenu onClose={() => setNetMenu(false)} />}
     </View>
   );
 });

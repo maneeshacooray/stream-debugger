@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { Platform } from 'react-native';
 
-import type { EventKind, FrameDrop, Marker, PlayerProps, SegmentFrames, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
+import type { EventKind, FrameDrop, Marker, NetworkChange, PlayerProps, SegmentFrames, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
 
 // One store for the whole playback session. Recorders push into it, the
 // screen reads from it through useSession(). Lists are capped so a long
@@ -48,6 +48,7 @@ class SessionStore {
     stalls: [],
     events: [],
     markers: [],
+    network: [],
     frames: [],
     drops: [],
     props: emptyProps(),
@@ -97,6 +98,7 @@ class SessionStore {
       stalls: [],
       events: [],
       markers: [],
+      network: [],
       frames: [],
       drops: [],
       props: emptyProps(),
@@ -110,6 +112,10 @@ class SessionStore {
     if (fresh.length === 0) return;
     this.set({ markers: [...this.session.markers, ...fresh].slice(-500) });
     for (const m of fresh) this.log('marker', `${m.label}${m.duration ? ` · ${m.duration.toFixed(1)} s` : ''}`);
+  }
+
+  addNetwork(change: NetworkChange) {
+    this.set({ network: [...(this.session.network ?? []), change].slice(-200) });
   }
 
   setVariants(variants: Variant[]) {
@@ -165,20 +171,20 @@ class SessionStore {
   }
 
   /** Session export. `meta` says where it was recorded, for bug reports. */
+  toExport(meta: Record<string, unknown> = {}) {
+    return {
+      format: 'stream-debugger-session' as const,
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      platform: Platform.OS as string,
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+      ...meta,
+      ...this.session,
+    };
+  }
+
   toJSON(meta: Record<string, unknown> = {}) {
-    return JSON.stringify(
-      {
-        format: 'stream-debugger-session',
-        version: 2,
-        exportedAt: new Date().toISOString(),
-        platform: Platform.OS,
-        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
-        ...meta,
-        ...this.session,
-      },
-      null,
-      2,
-    );
+    return JSON.stringify(this.toExport(meta), null, 2);
   }
 }
 

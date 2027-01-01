@@ -5,7 +5,8 @@ import { summarizeGops, type GopSummary } from '@/features/session/keyframes';
 import { latencyLevel } from '@/features/latency/stats';
 import { useSession } from '@/features/session/store';
 import { variantMedia } from '@/features/session/manifest';
-import type { FrameDrop, Marker, Sample, SegmentFrames, SegmentLoad, SessionEvent, Stall, Variant } from '@/features/session/types';
+import type { FrameDrop, Marker, NetworkChange, Sample, SegmentFrames, SegmentLoad, SessionEvent, Stall, Variant } from '@/features/session/types';
+import { CapLine, NetworkMarks, wasThrottled } from '@/features/throttle/NetworkMarks';
 
 import { fmtClock, mono, type Tokens } from './tokens';
 import { Text } from './Text';
@@ -44,6 +45,8 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
   const stalls = useSession((s) => s.stalls);
   const variants = useSession((s) => s.variants);
   const markers = useSession((s) => s.markers);
+  const network = useSession((s) => s.network);
+  const throttled = wasThrottled(network);
   const frames = useSession((s) => s.frames);
   const drops = useSession((s) => s.drops);
   const engine = useSession((s) => s.props.engine);
@@ -124,8 +127,13 @@ export const Timeline = memo(function Timeline({ tk, zoom, onZoom, selection, on
           <VariantMarks tk={tk} samples={samples} variants={variants} x={x} t0={t0} t1={t1} />
         </Track>
         <Track tk={tk} label="Bitrate" sub={segments.length ? 'per segment' : 'estimated'} height={compact ? 44 : 56}>
-          <BitrateMarks tk={tk} samples={samples} segments={segments} variants={variants} x={x} t0={t0} t1={t1} h={compact ? 44 : 56} />
+          <BitrateMarks tk={tk} samples={samples} segments={segments} variants={variants} network={throttled ? network : undefined} x={x} t0={t0} t1={t1} h={compact ? 44 : 56} />
         </Track>
+        {throttled && network && (
+          <Track tk={tk} label="Network" sub="throttle" height={24}>
+            <NetworkMarks tk={tk} changes={network} x={x} t0={t0} t1={t1} />
+          </Track>
+        )}
         <Track tk={tk} label="Buffer" sub="seconds ahead" height={compact ? 34 : 44}>
           <BufferMarks tk={tk} samples={samples} x={x} t0={t0} t1={t1} h={compact ? 34 : 44} width={width} />
         </Track>
@@ -270,7 +278,7 @@ function VariantMarks({ tk, samples, variants, x, t0, t1 }: MarkProps & { sample
   );
 }
 
-function BitrateMarks({ tk, samples, segments, variants, x, t0, t1, h }: MarkProps & { samples: Sample[]; segments: SegmentLoad[]; variants: Variant[]; h: number }) {
+function BitrateMarks({ tk, samples, segments, variants, network, x, t0, t1, h }: MarkProps & { samples: Sample[]; segments: SegmentLoad[]; variants: Variant[]; network?: NetworkChange[]; h: number }) {
   const top = variants.reduce((m, v) => Math.max(m, v.bandwidth), 0);
   let maxT = 0;
   for (const s of segments) if (s.loadMs > 0) maxT = Math.max(maxT, (s.bytes * 8) / (s.loadMs / 1000));
@@ -303,6 +311,8 @@ function BitrateMarks({ tk, samples, segments, variants, x, t0, t1, h }: MarkPro
         const right = next ? x(next.t) : x(t1);
         return <View key={i} style={{ position: 'absolute', left, width: Math.max(1, right - left), top: y(s.bitrate), height: 1.5, backgroundColor: tk.text }} />;
       })}
+      {/* network throttle cap, when one was on */}
+      {network && <CapLine tk={tk} changes={network} x={x} t0={t0} t1={t1} y={y} />}
     </>
   );
 }

@@ -12,10 +12,22 @@ index f17d2d4..7e077eb 100644
    def fragment_version = "1.6.2"
    implementation "androidx.fragment:fragment:$fragment_version"
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
-index 59f4cfc..1628955 100644
+index 59f4cfc..41e082a 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt
-@@ -274,6 +274,13 @@ class VideoModule : Module() {
+@@ -47,6 +47,11 @@ class VideoModule : Module() {
+       VideoView.isPictureInPictureSupported(appContext.throwingActivity)
+     }
+ 
++    // stream-debugger patch: network throttle shared by every player. kbps <= 0 turns it off.
++    Function("setNetworkThrottle") { kbps: Double, lowKbps: Double, periodS: Double, rttMs: Double, jitterMs: Double, lossPct: Double ->
++      NetworkThrottle.set(kbps, lowKbps, periodS, rttMs, jitterMs, lossPct)
++    }
++
+     Function("getCurrentVideoCacheSize") {
+       VideoManager.cache.getCurrentCacheSize()
+     }
+@@ -274,6 +279,13 @@ class VideoModule : Module() {
          }
        }
  
@@ -442,3 +454,155 @@ index 2cbc397..2a1872e 100644
  class TimeUpdate(
    @Field var currentTime: Double = .0,
    @Field var currentOffsetFromLive: Float?,
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
+index 7e213f7..86fc622 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
+@@ -17,7 +17,8 @@ import okhttp3.OkHttpClient
+ @OptIn(UnstableApi::class)
+ fun buildBaseDataSourceFactory(context: Context, videoSource: VideoSource): DataSource.Factory {
+   return if (videoSource.uri?.scheme?.startsWith("http") == true) {
+-    buildOkHttpDataSourceFactory(context, videoSource)
++    // stream-debugger patch: every HTTP request goes through the app's network throttle (off unless set).
++    ThrottledDataSource.Factory(buildOkHttpDataSourceFactory(context, videoSource))
+   } else {
+     DefaultDataSource.Factory(context)
+   }
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/NetworkThrottle.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/NetworkThrottle.kt
+new file mode 100644
+index 0000000..10598f4
+--- /dev/null
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/NetworkThrottle.kt
+@@ -0,0 +1,132 @@
++package expo.modules.video
++
++import android.net.Uri
++import android.os.SystemClock
++import androidx.media3.common.util.UnstableApi
++import androidx.media3.datasource.DataSource
++import androidx.media3.datasource.DataSpec
++import androidx.media3.datasource.TransferListener
++import java.io.InterruptedIOException
++import kotlin.math.max
++import kotlin.math.min
++import kotlin.random.Random
++
++// stream-debugger patch: the app's "Network throttle" option. Every HTTP
++// request the players make (playlists, segments, keys) goes through
++// ThrottledDataSource, which waits out a round trip before the first byte,
++// adds retransmit stalls for packet loss, and paces the body to the set
++// bandwidth. The bandwidth is one link shared by every request in the app,
++// like a real connection. ExoPlayer's bandwidth meter times the paced reads,
++// so its quality switching reacts as it would on a slow network. Same model
++// as the web version in features/throttle/loader.ts.
++object NetworkThrottle {
++  class Profile(
++    val kbps: Double,
++    val lowKbps: Double,
++    val periodMs: Long,
++    val rttMs: Long,
++    val jitterMs: Long,
++    val lossPct: Double,
++    val sinceMs: Long
++  )
++
++  @Volatile
++  private var profile: Profile? = null
++  private val lock = Any()
++  private var linkFreeAtNanos = 0L
++
++  /** kbps <= 0 turns throttling off. lowKbps and periodS > 0 alternate between kbps and lowKbps. */
++  fun set(kbps: Double, lowKbps: Double, periodS: Double, rttMs: Double, jitterMs: Double, lossPct: Double) {
++    profile = if (kbps <= 0.0) {
++      null
++    } else {
++      Profile(
++        kbps = kbps,
++        lowKbps = lowKbps,
++        periodMs = (periodS * 1000).toLong(),
++        rttMs = max(0.0, rttMs).toLong(),
++        jitterMs = max(0.0, jitterMs).toLong(),
++        lossPct = lossPct.coerceIn(0.0, 90.0),
++        sinceMs = SystemClock.elapsedRealtime()
++      )
++    }
++    synchronized(lock) { linkFreeAtNanos = 0L }
++  }
++
++  fun current(): Profile? = profile
++
++  private fun kbpsNow(p: Profile): Double {
++    if (p.periodMs <= 0 || p.lowKbps <= 0.0) return p.kbps
++    val phase = ((SystemClock.elapsedRealtime() - p.sinceMs) / p.periodMs) % 2
++    return if (phase == 0L) p.kbps else p.lowKbps
++  }
++
++  /** Round trip, jitter and loss stalls before the first byte, in ms. */
++  fun firstByteDelayMs(p: Profile): Long {
++    var ms = p.rttMs + if (p.jitterMs > 0) Random.nextLong(p.jitterMs + 1) else 0L
++    // Each loss costs a retransmit timeout, doubling like TCP's backoff.
++    var rto = max(200L, p.rttMs * 3)
++    var losses = 0
++    while (losses < 5 && Random.nextDouble() * 100.0 < p.lossPct) {
++      ms += rto
++      rto *= 2
++      losses++
++    }
++    return ms
++  }
++
++  /** About 50 ms of data per read, so pacing stays smooth and cancels quickly. */
++  fun chunkBytes(p: Profile): Int = max(2048, min(256 * 1024, (kbpsNow(p) * 1000 / 8 / 20).toInt()))
++
++  /** Books link time for `bytes` and returns how long the caller waits, in ms. */
++  fun reserve(p: Profile, bytes: Int): Long {
++    val costNs = (bytes * 8.0 / (kbpsNow(p) * 1000.0) * 1e9).toLong()
++    synchronized(lock) {
++      val now = System.nanoTime()
++      val start = max(now, linkFreeAtNanos)
++      linkFreeAtNanos = start + costNs
++      return (linkFreeAtNanos - now) / 1_000_000
++    }
++  }
++}
++
++@UnstableApi
++class ThrottledDataSource(private val upstream: DataSource) : DataSource {
++  override fun addTransferListener(transferListener: TransferListener) {
++    upstream.addTransferListener(transferListener)
++  }
++
++  override fun open(dataSpec: DataSpec): Long {
++    NetworkThrottle.current()?.let { pause(NetworkThrottle.firstByteDelayMs(it)) }
++    return upstream.open(dataSpec)
++  }
++
++  override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
++    val p = NetworkThrottle.current() ?: return upstream.read(buffer, offset, length)
++    val n = upstream.read(buffer, offset, min(length, NetworkThrottle.chunkBytes(p)))
++    if (n > 0) pause(NetworkThrottle.reserve(p, n))
++    return n
++  }
++
++  override fun getUri(): Uri? = upstream.uri
++
++  override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
++
++  override fun close() {
++    upstream.close()
++  }
++
++  private fun pause(ms: Long) {
++    if (ms <= 0) return
++    try {
++      Thread.sleep(ms)
++    } catch (e: InterruptedException) {
++      Thread.currentThread().interrupt()
++      throw InterruptedIOException("Load canceled during network throttle")
++    }
++  }
++
++  class Factory(private val upstream: DataSource.Factory) : DataSource.Factory {
++    override fun createDataSource(): DataSource = ThrottledDataSource(upstream.createDataSource())
++  }
++}

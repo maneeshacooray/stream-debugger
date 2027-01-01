@@ -35,12 +35,12 @@ function when(ts: number) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Web only: pick a .json file and return its text. */
+/** Web only: pick an exported session (.json or report .html) and return its text. */
 function pickFile(): Promise<string | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'application/json,.json';
+    input.accept = 'application/json,.json,text/html,.html';
     input.onchange = () => {
       const f = input.files?.[0];
       if (!f) return resolve(null);
@@ -208,7 +208,7 @@ function Picker({ tk, live, saved, current, onPick, onImport }: { tk: Tokens; li
           <TextInput
             value={text}
             onChangeText={setText}
-            placeholder="Paste the JSON from Export session"
+            placeholder="Paste the JSON from Export JSON"
             placeholderTextColor={tk.text3}
             accessibilityLabel="Exported session JSON"
             autoCapitalize="none"
