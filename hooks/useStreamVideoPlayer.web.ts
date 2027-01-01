@@ -13,13 +13,16 @@ import { reportThrottleStatus } from '@/features/throttle/store';
 // Web video player backed by hls.js
 // ============================================================================
 // expo-video's web implementation sets a plain <video src="..."> and relies
-// entirely on the browser's native HLS support, which only Safari has. Every
-// other browser fails to play .m3u8 sources ("No video with supported format
-// and MIME type found"). This module mirrors the small slice of expo-video's
-// VideoPlayer API that the player screens actually uses, backed by a real
-// <video> element wired up to hls.js, so HLS streams play on Chrome/Firefox/
-// Edge too. Safari (and anything else with native HLS support) still uses
-// the browser's built-in player, since it's the more accurate reference.
+// entirely on the browser's own HLS player, which some browsers don't have and
+// which says nothing about requests, variants or frames. This module mirrors
+// the small slice of expo-video's VideoPlayer API that the player screens
+// actually uses, backed by a real <video> element wired up to hls.js.
+//
+// hls.js comes first wherever it runs, including Safari, Chrome and Edge, which
+// can also play HLS themselves: the Segments and Keyframes tracks, CMCD and the
+// network throttle all need it. The browser's own player is the fallback, for
+// browsers without Media Source Extensions (iPhones before iOS 17.1) and for
+// servers that don't allow cross-origin requests, which hls.js can't read.
 //
 // The instance is attached to a DOM <video> element by StreamVideoView.web.tsx
 // via attach()/detach() when that component mounts/unmounts.
@@ -131,8 +134,10 @@ export class WebStreamVideoPlayer {
     return d && Number.isFinite(d) ? d : 0;
   }
 
+  /** Live streams have an endless duration, from hls.js (liveDurationInfinity) and from browsers' own HLS. */
   get isLive(): boolean {
-    return !!this.video && !Number.isFinite(this.video.duration);
+    // NaN means nothing has loaded yet, not live.
+    return this.video?.duration === Infinity;
   }
 
   get bufferedPosition(): number {
@@ -369,15 +374,15 @@ export class WebStreamVideoPlayer {
   /**
    * Seconds behind the live edge. hls.js estimates the edge from the last
    * playlist plus the time since it loaded (Hls.latency). The browser's own
-   * HLS (Safari) only gives the seekable range, whose end is the edge it will
-   * play to.
+   * HLS only gives the seekable range, whose end is the edge it will play to.
    */
   private computeLiveOffset(): number | null {
     const video = this.video;
     if (!video) return null;
     if (this.hls) {
       const latency = this.hls.latency;
-      return typeof latency === 'number' && Number.isFinite(latency) ? Math.max(0, latency) : null;
+      // hls.js says 0 until it has worked the latency out.
+      return typeof latency === 'number' && Number.isFinite(latency) && latency > 0 ? latency : null;
     }
     const seekable = video.seekable;
     if (!seekable || seekable.length === 0) return null;
@@ -407,6 +412,11 @@ export class WebStreamVideoPlayer {
     if (seekable && seekable.length > 0) this.seek(Math.max(0, seekable.end(seekable.length - 1) - 3));
   }
 
+  /** True once the current source has shown a frame. */
+  private get hasPlayed(): boolean {
+    return !!this.video && (this.video.currentTime > 0 || this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+  }
+
   private loadSource() {
     const video = this.video;
     if (!video) return;
@@ -427,7 +437,7 @@ export class WebStreamVideoPlayer {
     const looksLikeHls = /\.m3u8(\?|$)/i.test(this.uri);
     const hasNativeHlsSupport = video.canPlayType('application/vnd.apple.mpegurl') !== '';
 
-    if (looksLikeHls && !hasNativeHlsSupport && Hls.isSupported()) {
+    if (looksLikeHls && Hls.isSupported()) {
       // CMCD is opt-in (Settings): it adds a CMCD query parameter to every
       // request. A thin loader subclass records the final URL of each
       // request, so the requests table can show exactly what was sent.
@@ -449,11 +459,13 @@ export class WebStreamVideoPlayer {
       // Network throttle, or the player's throttle menu). It passes
       // requests straight through while the throttle is off.
       const loader = throttledLoader((cmcdOn ? RecordingLoader : Base) as unknown as LoaderClass) as unknown as typeof Base;
-      const hls = new Hls(
-        cmcdOn
-          ? { cmcd: { sessionId: `sd-${Date.now().toString(36)}`, contentId: this.uri.slice(0, 64) }, loader }
-          : { loader },
-      );
+      const hls = new Hls({
+        loader,
+        // Without this a live stream gets a finite, growing duration, and
+        // isLive (so the latency meter and Go live) would read it as VOD.
+        liveDurationInfinity: true,
+        ...(cmcdOn ? { cmcd: { sessionId: `sd-${Date.now().toString(36)}`, contentId: this.uri.slice(0, 64) } } : null),
+      });
       this.hls = hls;
       this.cmcdEnabled = cmcdOn;
       reportThrottleStatus({ applied: true });
@@ -480,6 +492,25 @@ export class WebStreamVideoPlayer {
           kind && (code || isLoad)
             ? describeFailure({ kind, url, code, detail: data.details.endsWith('TimeOut') ? 'timed out' : null })
             : (HLS_ERROR_TEXT[data.details] ?? `${data.type}: ${data.details}`);
+        // No HTTP status and no timeout means the browser blocked the request
+        // or couldn't connect, most often because the server sends no CORS
+        // headers. hls.js can't read such a stream, but the browser's own
+        // player doesn't need them, so let it try if nothing has played yet.
+        const blocked = data.fatal && !code && /LoadError$/.test(data.details) && !this.hasPlayed;
+        if (blocked && hasNativeHlsSupport) {
+          const why = `${message}. Playing with the browser's own HLS player instead, without request details`;
+          this.emit('hlsError', { fatal: false, type: data.type, details: data.details, message: why, url, code });
+          const wasPlaying = !video.paused;
+          hls.destroy();
+          this.hls = null;
+          this._cachedVideoTrack = undefined;
+          this._cachedAudioTrack = undefined;
+          this.cmcdEnabled = false;
+          this.loadNative("hls.js couldn't read this stream");
+          // Loading a new source pauses, so pick up where it was.
+          if (wasPlaying) this.play();
+          return;
+        }
         if (data.fatal) this.setStatus('error', { message });
         this.emit('hlsError', { fatal: data.fatal, type: data.type, details: data.details, message, url, code });
       });
@@ -565,6 +596,10 @@ export class WebStreamVideoPlayer {
       hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         this._cachedVideoTrack = undefined;
         this._cachedAudioTrack = undefined;
+        // A media playlist loaded directly has no variant ladder: hls.js makes
+        // up one level with no details, which would show as "audio only".
+        const only = data.levels.length === 1 ? data.levels[0] : null;
+        if (only && !only.bitrate && !only.height && !only.videoCodec && !only.audioCodec) return;
         this.emit('levelsParsed', {
           levels: data.levels.map((l) => ({
             bandwidth: l.bitrate,
@@ -580,15 +615,18 @@ export class WebStreamVideoPlayer {
       hls.loadSource(this.uri);
       hls.attachMedia(video);
     } else {
-      // Safari (native HLS), or a non-HLS source (mp4 etc.) — let the
-      // browser handle it directly.
-      reportThrottleStatus({
-        applied: false,
-        reason: looksLikeHls ? "This browser plays HLS itself, out of the throttle's reach" : 'Only HLS streams can be throttled',
-      });
-      video.src = this.uri;
-      video.load();
+      // No hls.js here, or a non-HLS source (mp4 etc.): let the browser
+      // handle it directly.
+      this.loadNative(looksLikeHls ? "hls.js doesn't run in this browser" : 'Only HLS streams can be throttled');
     }
+  }
+
+  /** Plays the source with the browser's own player, which the throttle can't reach. */
+  private loadNative(throttleReason: string) {
+    if (!this.video || !this.uri) return;
+    reportThrottleStatus({ applied: false, reason: throttleReason });
+    this.video.src = this.uri;
+    this.video.load();
   }
 }
 

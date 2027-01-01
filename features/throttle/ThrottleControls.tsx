@@ -13,25 +13,28 @@ import { describeProfile, fmtKbps, kbpsNow, setThrottle, THROTTLE_PRESETS, type 
 const AMBER = '#ffd27a';
 const shadow = { textShadowColor: 'rgba(0,0,0,0.9)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 };
 
-/** Re-renders every second while the link goes up and down, to show the phase. */
-function useTicking(on: boolean) {
-  const [, set] = useState(0);
+/** The time, updated every second while the link goes up and down, to show the phase. */
+function useNow(on: boolean): number {
+  const [now, set] = useState(() => Date.now());
   useEffect(() => {
     if (!on) return;
-    const id = setInterval(() => set((n) => n + 1), 1000);
+    const tick = () => set(Date.now());
+    tick();
+    const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, [on]);
+  return now;
 }
 
 export const ThrottleBadge = memo(function ThrottleBadge({ top }: { top: number }) {
   const { current } = useThrottle();
   const status = useThrottleStatus();
-  useTicking(!!current?.periodS);
+  const now = useNow(!!current?.periodS);
   if (!current) return null;
   const text = !status.applied
     ? `Throttle not applied · ${status.reason}`
     : current.periodS
-      ? `${current.label} · now ${fmtKbps(kbpsNow(current))}`
+      ? `${current.label} · now ${fmtKbps(kbpsNow(current, now))}`
       : `${current.label} · ${describeProfile(current)}`;
   return (
     <View style={[styles.badge, { top }]} pointerEvents="none">

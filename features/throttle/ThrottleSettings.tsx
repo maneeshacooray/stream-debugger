@@ -12,7 +12,7 @@ import { describeProfile, setCustomThrottle, setThrottle, THROTTLE_PRESETS, useT
 
 const NOTE =
   Platform.OS === 'web'
-    ? "Slows the player's own requests (playlists, segments, keys) to a link like this, so you can watch how it switches quality. It can only slow your real network down. Safari's built-in HLS player isn't covered. Off each time the app starts."
+    ? "Slows the player's own requests (playlists, segments, keys) to a link like this, so you can watch how it switches quality. It can only slow your real network down. It needs hls.js, so streams that fall back to the browser's own HLS player aren't covered. Off each time the app starts."
     : "Slows the player's own requests (playlists, segments, keys) to a link like this, so you can watch how it switches quality. Other apps and the rest of the device aren't affected, and it can only slow your real network down. Off each time the app starts.";
 
 export function ThrottleSettingsRow({ tk }: { tk: Tokens }) {
