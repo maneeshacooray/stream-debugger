@@ -1,10 +1,9 @@
 import React, { memo, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
-import { StreamMetadata } from '@/components/StreamMetadata';
-import { darkTheme, lightTheme } from '@/constants/appTheme';
-import { summarizeGops } from '@/features/session/keyframes';
 import { fmtDrift, latencyLevel, latencyStats } from '@/features/latency/stats';
+import { ManifestInspector } from '@/features/manifest/ManifestInspector';
+import { summarizeGops } from '@/features/session/keyframes';
 import { useSession } from '@/features/session/store';
 import { VARIANT_MEDIA_LABEL, variantMedia } from '@/features/session/manifest';
 import type { Session, Variant } from '@/features/session/types';
@@ -13,7 +12,8 @@ import { fmtClock, fmtMbps, fonts, inputReset, mono, type Tokens } from './token
 import { Text } from './Text';
 
 // DevTools Media panel layout: Properties / Events / Manifest. Events is the
-// old Logs tab, now fed by the session recorder.
+// old Logs tab, now fed by the session recorder. Manifest is the inspector in
+// features/manifest: quality levels, the playing one, and its segments.
 
 export type PanelTab = 'properties' | 'events' | 'manifest';
 
@@ -183,7 +183,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ tk, url }: { tk: 
       {tab === 'events' && <EventList tk={tk} />}
       {tab === 'manifest' && (
         <ScrollView style={{ flex: 1 }} nestedScrollEnabled>
-          <StreamMetadata streamUrl={url} theme={tk.isDark ? darkTheme : lightTheme} standalone />
+          <ManifestInspector tk={tk} url={url} />
         </ScrollView>
       )}
     </View>

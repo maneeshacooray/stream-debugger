@@ -12,6 +12,7 @@ import { hasSession, type ExportKind } from '@/features/report/export';
 import { shareSession } from '@/features/report/share';
 import { useSession } from '@/features/session/store';
 import { useSessionRecorder } from '@/features/session/useSessionRecorder';
+import { ManifestInspector } from '@/features/manifest/ManifestInspector';
 import { PlayerPane } from '@/features/tracks/PlayerPane';
 import { EventList, PropertiesPanel, PropertiesTable } from '@/features/tracks/PropertiesPanel';
 import { SelectionTable } from '@/features/tracks/SelectionTable';
@@ -23,7 +24,7 @@ import { Text } from '@/features/tracks/Text';
 // Perfetto-style timeline under it, and the requests in the selected range.
 // Multi-view lives at /multiview; a tile there opens /?url=…&id=….
 
-type PhoneTab = 'overview' | 'timeline' | 'requests' | 'events';
+type PhoneTab = 'overview' | 'timeline' | 'requests' | 'events' | 'manifest';
 
 function host(url: string) {
   const m = /^[a-z]+:\/\/([^/]+)/i.exec(url);
@@ -149,7 +150,7 @@ export default function TracksScreen() {
     );
   }
 
-  // Phone: player on top, four tabs under it.
+  // Phone: player on top, five tabs under it.
   return (
     <View style={rootStyle}>
       {statusBar}
@@ -180,7 +181,7 @@ export default function TracksScreen() {
       {playerPane}
       {!im && (
       <View accessibilityRole="tablist" style={[styles.phoneTabs, { borderBottomColor: tk.line }]}>
-        {(['overview', 'timeline', 'requests', 'events'] as PhoneTab[]).map((t) => (
+        {(['overview', 'timeline', 'requests', 'events', 'manifest'] as PhoneTab[]).map((t) => (
           <Pressable key={t} onPress={() => setPhoneTab(t)} accessibilityRole="tab" accessibilityState={{ selected: phoneTab === t }} style={[styles.phoneTab, phoneTab === t && { borderBottomColor: tk.text }]}>
             <Text style={{ color: phoneTab === t ? tk.text : tk.text3, fontSize: 14 }}>{t[0].toUpperCase() + t.slice(1)}</Text>
           </Pressable>
@@ -210,6 +211,11 @@ export default function TracksScreen() {
           <View style={{ flex: 1, padding: 12 }}>
             <EventList tk={tk} />
           </View>
+        )}
+        {phoneTab === 'manifest' && (
+          <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 16 }}>
+            <ManifestInspector tk={tk} url={url} />
+          </ScrollView>
         )}
       </View>
       )}
@@ -341,7 +347,7 @@ const styles = StyleSheet.create({
   split: { flexDirection: 'row', flexWrap: 'wrap', borderBottomWidth: 1 },
   phoneHead: { height: 56, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 16, paddingRight: 6, borderBottomWidth: 1 },
   chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1 },
-  phoneTabs: { flexDirection: 'row', gap: 20, paddingHorizontal: 16, borderBottomWidth: 1 },
+  phoneTabs: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingHorizontal: 14, borderBottomWidth: 1 },
   menu: { position: 'absolute', right: 8, minWidth: 200, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 42, paddingHorizontal: 12 },
   phoneTab: { height: 44, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },
