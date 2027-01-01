@@ -67,7 +67,19 @@ export interface Stall {
   end: number | null; // null while still stalled
 }
 
-export type EventKind = 'load' | 'play' | 'pause' | 'status' | 'abr' | 'stall' | 'segment' | 'error' | 'manifest' | 'marker';
+export type EventKind = 'load' | 'play' | 'pause' | 'status' | 'abr' | 'stall' | 'segment' | 'error' | 'manifest' | 'marker' | 'network';
+
+/** The network throttle from this point on (features/throttle). kbps 0 = off. */
+export interface NetworkChange {
+  t: number; // seconds since session start
+  label: string;
+  kbps: number;
+  /** Set when the link alternates between kbps and lowKbps every periodS. */
+  lowKbps: number | null;
+  periodS: number | null;
+  rttMs: number;
+  lossPct: number;
+}
 
 export interface SessionEvent {
   id: number;
@@ -103,5 +115,7 @@ export interface Session {
   stalls: Stall[];
   events: SessionEvent[];
   markers: Marker[];
+  /** Network throttle changes. Missing in sessions exported before it existed. */
+  network?: NetworkChange[];
   props: PlayerProps;
 }

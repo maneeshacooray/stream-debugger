@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { Platform } from 'react-native';
 
-import type { EventKind, Marker, PlayerProps, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
+import type { EventKind, Marker, NetworkChange, PlayerProps, SegmentLoad, Session, SessionEvent, Stall, Sample, Variant } from './types';
 
 // One store for the whole playback session. Recorders push into it, the
 // screen reads from it through useSession(). Lists are capped so a long
@@ -44,6 +44,7 @@ class SessionStore {
     stalls: [],
     events: [],
     markers: [],
+    network: [],
     props: emptyProps(),
   };
   private listeners = new Set<() => void>();
@@ -91,6 +92,7 @@ class SessionStore {
       stalls: [],
       events: [],
       markers: [],
+      network: [],
       props: emptyProps(),
     });
   }
@@ -102,6 +104,10 @@ class SessionStore {
     if (fresh.length === 0) return;
     this.set({ markers: [...this.session.markers, ...fresh].slice(-500) });
     for (const m of fresh) this.log('marker', `${m.label}${m.duration ? ` · ${m.duration.toFixed(1)} s` : ''}`);
+  }
+
+  addNetwork(change: NetworkChange) {
+    this.set({ network: [...(this.session.network ?? []), change].slice(-200) });
   }
 
   setVariants(variants: Variant[]) {
