@@ -1,0 +1,10 @@
+<!-- The app icon's track bars, as in assets/images/android-icon-monochrome.png. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="552"
+    android:viewportHeight="552">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48,105h456v76h-456z M48,238h247v76h-247z M323,238h114v76h-114z M48,371h342v76h-342z" />
+</vector>

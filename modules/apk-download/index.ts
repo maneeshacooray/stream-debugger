@@ -16,7 +16,16 @@ export interface ApkDownloadProgress {
 }
 
 interface ApkDownloadNative {
-  start(url: string, fileName: string, title: string, description: string, mimeType: string): number;
+  /** Whether the app may post the progress notification itself. */
+  canShowProgress(): boolean;
+  /** `quiet` hides DownloadManager's own notification; follow it with showProgress. */
+  start(url: string, fileName: string, title: string, description: string, mimeType: string, quiet: boolean): number;
+  /**
+   * Shows progress in the app's own notification until the download ends, and
+   * as a status bar chip where Android 16 Live Updates are on. False if
+   * Android wouldn't start it.
+   */
+  showProgress(id: number, version: string, size: number): boolean;
   query(id: number): ApkDownloadProgress;
   moveTo(id: number, destination: string): Promise<number>;
   remove(id: number): number;
